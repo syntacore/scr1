@@ -900,7 +900,7 @@ always_ff @(negedge rst_n, posedge clk_alw_on) begin
     end
 end
 
-assign csr_mcycle_hi_new  = csr_mcycle_hi_ff + 1'b1;
+assign csr_mcycle_hi_new  = csr_mcycle_hi_ff + (SCR1_CSR_COUNTERS_WIDTH-8)'(csr_mcycle_hi_inc);
 
 assign csr_mcycle_lo_next = csr_mcycle_upd[0] ? csr_w_data[7:0]
                           : csr_mcycle_lo_inc ? csr_mcycle_lo_ff + 1'b1

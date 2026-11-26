@@ -1,4 +1,4 @@
-/// Copyright by Syntacore LLC © 2016-2021. See LICENSE for details
+/// Copyright by Syntacore LLC © 2016-2024. See LICENSE for details
 /// @file       <scr1_tapc_synchronizer.sv>
 /// @brief      TAPC clock domain crossing synchronizer
 ///
@@ -41,8 +41,8 @@ module scr1_tapc_synchronizer (
     input  logic                                    tapc2tapcsync_ch_tdi_i,     // DMI/SCU Chain TDI input  (TCK domain)
     output logic                                    tapcsync2core_ch_tdi_o,     // DMI/SCU Chain TDI output (SysCLK domain)
 
-    output logic                                    tapc2tapcsync_ch_tdo_i,     // DMI/SCU Chain TDO output (TCK domain)
-    input  logic                                    tapcsync2core_ch_tdo_o      // DMI/SCU Chain TDO input  (SysCLK domain)
+    output logic                                    tapc2tapcsync_ch_tdo_o,     // DMI/SCU Chain TDO output (TCK domain)
+    input  logic                                    tapcsync2core_ch_tdo_i      // DMI/SCU Chain TDO input  (SysCLK domain)
 );
 
 //-------------------------------------------------------------------------------
@@ -57,9 +57,9 @@ logic           tck_fall_load;
 logic           tck_fall_reset;
 logic [3:0]     tck_divpos_sync;
 logic [3:0]     tck_divneg_sync;
-logic [2:0]     dmi_ch_capture_sync;
-logic [2:0]     dmi_ch_shift_sync;
-logic [2:0]     dmi_ch_tdi_sync;
+
+logic           dmi_ch_capture_tck;
+logic           dmi_ch_shift_tck;
 
 //-------------------------------------------------------------------------------
 // Logic
@@ -83,8 +83,8 @@ end
 
 always_ff @(posedge clk, negedge pwrup_rst_n) begin
     if (~pwrup_rst_n) begin
-        tck_divpos_sync <= 4'd0;
-        tck_divneg_sync <= 4'd0;
+        tck_divpos_sync <= '0;
+        tck_divneg_sync <= '0;
     end else begin
         tck_divpos_sync <= {tck_divpos_sync[2:0], tck_divpos};
         tck_divneg_sync <= {tck_divneg_sync[2:0], tck_divneg};
@@ -98,77 +98,59 @@ assign tck_fall_reset = tck_divneg_sync[3] ^ tck_divneg_sync[2];
 
 always_ff @(posedge clk, negedge pwrup_rst_n) begin
     if (~pwrup_rst_n) begin
-            tapcsync2core_ch_update_o   <= '0;
+            tapcsync2core_ch_update_o   <= 1'b0;
     end else begin
         if  (tck_fall_load) begin
             tapcsync2core_ch_update_o   <= tapc2tapcsync_ch_update_i;
         end else if (tck_fall_reset) begin
-            tapcsync2core_ch_update_o   <= '0;
+            tapcsync2core_ch_update_o   <= 1'b0;
         end
     end
 end
 
 always_ff @(negedge tapc_tck, negedge tapc_trst_n) begin
     if (~tapc_trst_n) begin
-        dmi_ch_capture_sync[0] <= '0;
-        dmi_ch_shift_sync[0]   <= '0;
+        dmi_ch_capture_tck <= 1'b0;
+        dmi_ch_shift_tck   <= 1'b0;
     end else begin
-        dmi_ch_capture_sync[0] <= tapc2tapcsync_ch_capture_i;
-        dmi_ch_shift_sync[0]   <= tapc2tapcsync_ch_shift_i;
+        dmi_ch_capture_tck <= tapc2tapcsync_ch_capture_i;
+        dmi_ch_shift_tck   <= tapc2tapcsync_ch_shift_i;
     end
 end
 
 always_ff @(posedge clk, negedge pwrup_rst_n) begin
     if (~pwrup_rst_n) begin
-        dmi_ch_capture_sync[2:1] <= '0;
-        dmi_ch_shift_sync[2:1]   <= '0;
-    end else begin
-        dmi_ch_capture_sync[2:1] <= {dmi_ch_capture_sync[1], dmi_ch_capture_sync[0]};
-        dmi_ch_shift_sync[2:1]   <= {dmi_ch_shift_sync[1], dmi_ch_shift_sync[0]};
-    end
-end
-
-always_ff @(posedge clk, negedge pwrup_rst_n) begin
-    if (~pwrup_rst_n) begin
-        dmi_ch_tdi_sync     <= '0;
-    end else begin
-        dmi_ch_tdi_sync     <= {dmi_ch_tdi_sync[1:0], tapc2tapcsync_ch_tdi_i};
-    end
-end
-
-always_ff @(posedge clk, negedge pwrup_rst_n) begin
-    if (~pwrup_rst_n) begin
-            tapcsync2core_ch_capture_o <= '0;
-            tapcsync2core_ch_shift_o   <= '0;
-            tapcsync2core_ch_tdi_o     <= '0;
+            tapcsync2core_ch_capture_o <= 1'b0;
+            tapcsync2core_ch_shift_o   <= 1'b0;
+            tapcsync2core_ch_tdi_o     <= 1'b0;
     end else begin
         if (tck_rise_load) begin
-            tapcsync2core_ch_capture_o <= dmi_ch_capture_sync[2];
-            tapcsync2core_ch_shift_o   <= dmi_ch_shift_sync[2];
-            tapcsync2core_ch_tdi_o     <= dmi_ch_tdi_sync[2];
+            tapcsync2core_ch_capture_o <= dmi_ch_capture_tck;
+            tapcsync2core_ch_shift_o   <= dmi_ch_shift_tck;
+            tapcsync2core_ch_tdi_o     <= tapc2tapcsync_ch_tdi_i;
         end else if (tck_rise_reset) begin
-            tapcsync2core_ch_capture_o <= '0;
-            tapcsync2core_ch_shift_o   <= '0;
-            tapcsync2core_ch_tdi_o     <= '0;
+            tapcsync2core_ch_capture_o <= 1'b0;
+            tapcsync2core_ch_shift_o   <= 1'b0;
+            tapcsync2core_ch_tdi_o     <= 1'b0;
         end
     end
 end
 
 always_ff @(posedge clk, negedge dm_rst_n) begin
     if (~dm_rst_n) begin
-            tapcsync2dmi_ch_sel_o     <= '0;
-            tapcsync2core_ch_id_o      <= '0;
+            tapcsync2dmi_ch_sel_o     <= 1'b0;
+            tapcsync2core_ch_id_o     <= '0;
     end else begin
         if (tck_rise_load) begin
             tapcsync2dmi_ch_sel_o     <= tapc2tapcsync_dmi_ch_sel_i;
-            tapcsync2core_ch_id_o      <= tapc2tapcsync_ch_id_i;
+            tapcsync2core_ch_id_o     <= tapc2tapcsync_ch_id_i;
         end
     end
 end
 
 always_ff @(posedge clk, negedge pwrup_rst_n) begin
     if (~pwrup_rst_n) begin
-            tapcsync2scu_ch_sel_o     <= '0;
+            tapcsync2scu_ch_sel_o     <= 1'b0;
     end else begin
         if (tck_rise_load) begin
             tapcsync2scu_ch_sel_o     <= tapc2tapcsync_scu_ch_sel_i;
@@ -176,7 +158,7 @@ always_ff @(posedge clk, negedge pwrup_rst_n) begin
     end
 end
 
-assign tapc2tapcsync_ch_tdo_i = tapcsync2core_ch_tdo_o;
+assign tapc2tapcsync_ch_tdo_o = tapcsync2core_ch_tdo_i;
 
 endmodule : scr1_tapc_synchronizer
 

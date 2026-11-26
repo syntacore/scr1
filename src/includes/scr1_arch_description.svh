@@ -12,7 +12,7 @@
 //------------------------------------------------------------------------------
 
 // SCR1 core identifiers
-`define SCR1_MIMPID             32'h22011200
+`define SCR1_MIMPID             32'h26112601
 `define SCR1_MVENDORID          32'h00000000
 
 // Width of main registers and buses

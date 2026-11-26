@@ -408,8 +408,8 @@ scr1_tapc_synchronizer i_tapc_synchronizer (
     .tapcsync2core_ch_update_o      (tapc_dmi_ch_update        ),
     .tapc2tapcsync_ch_tdi_i         (tapc_dmi_ch_tdi_tapout    ),
     .tapcsync2core_ch_tdi_o         (tapc_dmi_ch_tdi           ),
-    .tapc2tapcsync_ch_tdo_i         (tapc_dmi_ch_tdo_tapin     ),
-    .tapcsync2core_ch_tdo_o         (tapc_ch_tdo               )
+    .tapcsync2core_ch_tdo_i         (tapc_ch_tdo               ),
+    .tapc2tapcsync_ch_tdo_o         (tapc_dmi_ch_tdo_tapin     )
 );
 assign tapc_ch_tdo = (tapc_scu_ch_tdo & tapc_scu_ch_sel)
                    | (tapc_dmi_ch_tdo & tapc_dmi_ch_sel);

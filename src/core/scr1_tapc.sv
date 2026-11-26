@@ -1,4 +1,4 @@
-/// Copyright by Syntacore LLC © 2016-2021. See LICENSE for details
+/// Copyright by Syntacore LLC Â© 2016-2024. See LICENSE for details
 /// @file       <scr1_tapc.sv>
 /// @brief      TAP Controller (TAPC)
 ///
@@ -115,6 +115,10 @@ logic                                       tdo_en_next;
 // TDO output register
 logic                                       tdo_out_ff;
 logic                                       tdo_out_next;
+
+// TDI registers
+//------------------------------------------------------------------------------
+logic                                       tdi_ff;
 
 //------------------------------------------------------------------------------
 // TAPC Synchronous Reset logic
@@ -317,6 +321,24 @@ always_comb begin
 end
 
 //------------------------------------------------------------------------------
+// TDI registers
+//------------------------------------------------------------------------------
+
+// TDI input register
+//------------------------------------------------------------------------------
+
+always_ff @(posedge tapc_tck, negedge tapc_trst_n) begin
+    if (~tapc_trst_n) begin
+        tdi_ff <= 1'b0;
+    end else if (~trst_n_int) begin
+        tdi_ff <= 1'b0;
+    end else begin
+        tdi_ff <= tapc_tdi;
+    end
+end
+
+
+//------------------------------------------------------------------------------
 // TDO enable and output registers
 //------------------------------------------------------------------------------
 
@@ -429,7 +451,7 @@ scr1_tapc_shift_reg  #(
 // DMI/SCU scan-chains signals
 //------------------------------------------------------------------------------
 
-assign tapc2tapcsync_ch_tdi_o     = tapc_tdi;
+assign tapc2tapcsync_ch_tdi_o     = tdi_ff;
 assign tapc2tapcsync_ch_capture_o = tap_fsm_dr_capture_ff;
 assign tapc2tapcsync_ch_shift_o   = tap_fsm_dr_shift_ff;
 assign tapc2tapcsync_ch_update_o  = tap_fsm_dr_update_ff;
