@@ -1,13 +1,13 @@
 # Статический предсказатель Always Taken
 
-`BPU=AT` доступен для `CFG=MAX` с AHB и AXI. Он предсказывает шесть условных переходов RV32I, C.BEQZ и C.BNEZ. Сборка по умолчанию использует `BPU=OFF`. Для AT система сборки задаёт `SCR1_BPU_MODE=1`. При OFF этого определения нет, поэтому модуль BPU, спекулятивный PC и поля прогноза отсутствуют в RTL конвейера. Make отклоняет BTFNT, BTFNT_JAL и неизвестные значения.
+`BPU=AT` доступен для `CFG=MAX` с AHB и AXI. Он предсказывает шесть условных переходов RV32I, C.BEQZ и C.BNEZ. Сборка по умолчанию использует `BPU=OFF`. Для AT система сборки задаёт `SCR1_BPU_MODE=1`. При OFF этого определения нет, поэтому модуль BPU, спекулятивный PC и поля прогноза отсутствуют в RTL конвейера. Тот же декодер при `SCR1_BPU_MODE=2` реализует [BTFNT](btfnt.md).
 
 ```sh
 make run_verilator CFG=MAX BUS=AHB BPU=AT TARGETS=branch_prediction
 make test_bpu
 python3 -m pytest -q scripts/performance/tests
 python3 -m scripts.performance.run --suite full --modes pristine OFF AT --output results/bpu/my-run
-python3 -m scripts.performance.run --suite memory --output results/bpu/my-memory-run
+python3 -m scripts.performance.run --suite memory --modes OFF AT --output results/bpu/my-memory-run
 ```
 
 Для экспериментов нужны Verilator 5, RISC-V GCC с RV32IMC и newlib-nano, Python 3.11+ и пакеты из `scripts/performance/requirements.txt`. Инициализируйте закреплённые подмодули перед прогоном. Runner собирает программы отдельно для каждого набора тестов и повторно использует полученные образы во всех режимах. `--trace-events` сохраняет полные журналы измеряемых участков. `PERF_MONITOR=1` включает монитор в штатном стенде, `PERF_SEED` передаёт seed генератору Verilator.

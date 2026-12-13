@@ -19,6 +19,7 @@ module scr1_pipe_bpu #(
     output logic [31:0] fallthrough_o
 );
 
+localparam int MODE_AT = 1, MODE_BTFNT = 2;
 logic        compressed, branch_rvi, branch_rvc;
 logic [31:0] displacement, target;
 
@@ -31,9 +32,9 @@ assign displacement = compressed
     : {{20{instr_i[31]}}, instr_i[7], instr_i[30:25], instr_i[11:8], 1'b0};
 assign target = pc_i + displacement;
 
-assign pred_valid_o = (MODE == 1) && instr_valid_i && !instr_error_i &&
+assign pred_valid_o = (MODE == MODE_AT || MODE == MODE_BTFNT) && instr_valid_i && !instr_error_i &&
                       (branch_rvi || branch_rvc) && (RVC || target[1:0] == 2'b00);
-assign pred_taken_o = pred_valid_o;
+assign pred_taken_o = pred_valid_o && (MODE == MODE_AT || displacement[31]);
 assign pred_next_pc_o = pred_taken_o ? target : fallthrough_o;
 
 endmodule : scr1_pipe_bpu

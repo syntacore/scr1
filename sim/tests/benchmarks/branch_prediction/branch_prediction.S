@@ -12,6 +12,7 @@ _start:
     la s2, signature
     csrw mscratch, zero
 scr1_roi_start:
+    .option norelax
     nop
     .global straight_start, straight_stop
 straight_start:
@@ -29,7 +30,9 @@ loop:
     addi s1, s1, 1              // RVI at PC mod 4 = 2
     addi s0, s0, -1
     .option rvc
+site_loop:
     c.bnez s0, loop
+site_forward_taken:
     c.beqz s0, next
     .2byte 0                    // Wrong-path illegal instruction
 next:
@@ -37,7 +40,10 @@ next:
     bne s0, zero, 1f            // Direction mismatch, correct next PC
 1:  beq s0, zero, 2f
     sw s1, (s2)
-2:  bne s0, zero, poison        // Speculative target must have no side effects
+2:
+site_forward_nt:
+    bne s0, zero, poison        // Speculative target must have no side effects
+site_backward_nt:
     beq s1, zero, 2b
     jal ra, subroutine
     fence.i
@@ -57,7 +63,8 @@ check:
     li t0, 16
     bne t0, s1, fail
     // A falsely predicted self-loop must recover to its fallthrough.
-3:  bne s1, t0, 3b
+site_zero_nt:
+    bne s1, t0, site_zero_nt
 scr1_roi_stop:
     nop
     bne s0, zero, poison_csr
@@ -74,6 +81,7 @@ scr1_roi_stop:
 alternating_start:
     nop
 4:  xori s0, s0, 1
+site_alternating:
     beqz s0, 5f
     addi t1, t1, 1
 5:  addi t0, t0, -1
@@ -91,6 +99,7 @@ lfsr_start:
     nop
 6:  andi t3, t1, 1
     srli t1, t1, 1
+site_lfsr:
     beqz t3, 7f
     xor t1, t1, t2
     addi t4, t4, 1
@@ -110,6 +119,22 @@ nested_start:
     addi t0, t0, -1
     bnez t0, 8b
 nested_stop:
+    nop
+    // Visit the same always-taken backward BEQ four times. The control
+    // branch has a separate PC so its loop exit is counted independently.
+    li t0, 4
+    j backward_start
+backward_target:
+    addi t0, t0, -1
+    beqz t0, backward_stop
+    .global backward_start, backward_stop
+    j site_backward_taken
+backward_start:
+    nop
+site_backward_taken:
+    beq zero, zero, backward_target
+    j fail
+backward_stop:
     nop
     li a0, 0
 fail:

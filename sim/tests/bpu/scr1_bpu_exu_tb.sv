@@ -34,6 +34,37 @@ module scr1_bpu_exu_tb;
     task automatic tick;
         #2; clk = 1; #2; clk = 0; #1;
     endtask
+
+    task automatic check_btfnt(int offset, bit taken);
+        logic [31:0] predicted_pc, actual_pc;
+        predicted_pc = curr + (offset < 0 ? offset : 4);
+        actual_pc = curr + (taken ? offset : 4);
+        cmd = '0;
+        cmd.branch_req = 1;
+        cmd.ialu_cmd = SCR1_IALU_CMD_SUB_EQ;
+        cmd.ialu_op = SCR1_IALU_OP_REG_REG;
+        cmd.sum2_op = SCR1_SUM2_OP_PC_IMM;
+        cmd.imm = offset;
+        cmd.pred.valid = 1;
+        cmd.pred.taken = offset < 0;
+        cmd.pred.next_pc = predicted_pc;
+`ifdef SCR1_TRGT_SIMULATION
+        cmd.pred.instr_pc = curr;
+`endif
+        rs2 = taken ? 0 : 1;
+        issue = 1;
+        tick();
+        cmd = '0;
+        cmd.rd_addr = 5'd5;
+        cmd.rd_wb_sel = SCR1_RD_WB_IMM;
+        #1;
+        if (!retire || redirect != (actual_pc != predicted_pc) ||
+            (redirect && redirect_pc != actual_pc)) $fatal(1, "BTFNT offset=%d taken=%b", offset, taken);
+        tick();
+        if (curr != actual_pc || write_gpr != (actual_pc == predicted_pc)) $fatal(1, "BTFNT younger command");
+        issue = 0;
+        tick();
+    endtask
     initial begin
         logic [31:0] expected_pc;
         tick();
@@ -100,6 +131,12 @@ module scr1_bpu_exu_tb;
         if (!retire || !redirect || redirect_pc != expected_pc + 4) $fatal(1, "Self-loop exit");
         tick();
         if (curr != expected_pc + 4 || dut.exu_queue_vd) $fatal;
+        for (int t = 0; t <= 1; t++) begin
+            check_btfnt(-8, t == 1);
+            check_btfnt(8, t == 1);
+            check_btfnt(0, t == 1);
+            check_btfnt(4, t == 1); // target == fallthrough
+        end
         $display("PASS branch retirement, correction, IRQ, breakpoint, debug priority and self-loop");
         $finish;
     end

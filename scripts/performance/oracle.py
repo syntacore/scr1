@@ -39,13 +39,14 @@ def decode(ins):
     return {0x6f: "direct", 0x67: "indirect"}.get(opcode, "other"), 4, 0
 
 
-def verify_trace(path, elf, mode, counters):
+def verify_trace(path, elf, mode, counters, sites=None):
     text = load_text(elf)
     cache = {}
     counts = Counter()
     digest = hashlib.sha256()
     errors = {p: dict(direction_errors=0, next_pc_errors=0) for p in ("ANT", "AT", "BTFNT")}
     expected_pc = None
+    active = mode in ("AT", "BTFNT")
     with path.open() as stream:
         for line in stream:
             if line.startswith("S "):
@@ -63,7 +64,7 @@ def verify_trace(path, elf, mode, counters):
             counts[kind] += 1
             digest.update(f"{pc_hex} {nxt} {rd} {wb}\n".encode())
             conditional = kind == "conditional"
-            if bool(int(b)) != conditional or bool(int(v)) != (mode == "AT" and conditional):
+            if bool(int(b)) != conditional or bool(int(v)) != (active and conditional):
                 raise ValueError(f"Prediction coverage or decode mismatch at {pc_hex}")
             if not conditional:
                 continue
@@ -75,13 +76,18 @@ def verify_trace(path, elf, mode, counters):
             for policy, direction in (("ANT", False), ("AT", True), ("BTFNT", delta < 0)):
                 errors[policy]["direction_errors"] += direction != taken
                 errors[policy]["next_pc_errors"] += (target if direction else seq) != successor
-            if mode == "AT" and (p != "1" or int(pred, 16) != target):
-                raise ValueError(f"Incorrect AT metadata at {pc_hex}")
+                if policy == mode and (bool(int(p)) != direction or int(pred, 16) != (target if direction else seq)):
+                    raise ValueError(f"Incorrect {mode} metadata at {pc_hex}")
+            if sites is not None and pc in sites:
+                site = sites[pc]
+                site["retired"] += 1
+                site["taken"] += taken
+                site["btfnt_errors"] += taken != (delta < 0)
     for key in ("instret", "conditional", "taken", "direct", "indirect"):
         if counts[key] != counters[key]:
             raise ValueError(f"{key} differs between ELF trace and monitor")
-    if mode == "AT":
-        for key in errors["AT"]:
-            if errors["AT"][key] != counters[key]:
-                raise ValueError(f"AT {key} differs from oracle")
+    if active:
+        for key in errors[mode]:
+            if errors[mode][key] != counters[key]:
+                raise ValueError(f"{mode} {key} differs from oracle")
     return errors, digest.hexdigest()

@@ -15,7 +15,7 @@ if (1) begin : gen_perf_monitor
     longint unsigned recovery_start, completed, censored, latency_sum, active_cycles;
     logic [31:0] recovery_target;
     bit recovering, from_program_buffer;
-    longint unsigned eligible, eligible_taken;
+    longint unsigned eligible, eligible_taken, eligible_btfnt_errors;
 
     always @(posedge `SCR1_MON_PIPE.clk) begin
         if (`SCR1_MON_EXU.exu_queue_en)
@@ -86,6 +86,7 @@ if (1) begin : gen_perf_monitor
             conditional <= 0;
             eligible <= 0;
             eligible_taken <= 0;
+            eligible_btfnt_errors <= 0;
             taken <= 0;
             backward_count <= 0;
             backward_taken <= 0;
@@ -110,7 +111,7 @@ if (1) begin : gen_perf_monitor
         end else if (active && (marked ? (retire && pc == roi_stop) : (pc == SCR1_SIM_EXIT_ADDR))) begin
             active <= 0;
             finished <= 1;
-            $display("PERF_ELIGIBLE %0s %0d %0d", test_file, eligible, eligible_taken);
+            $display("PERF_ELIGIBLE %0s %0d %0d %0d", test_file, eligible, eligible_taken, eligible_btfnt_errors);
             $display("PERF_BUS %0s %0d %0d %0d %0d %0d %0d %0d %0d %0d",
                      test_file, direct_redirects, indirect_redirects, completed,
                      censored + 64'(recovering), latency_sum, active_cycles, instret_start,
@@ -165,6 +166,8 @@ if (1) begin : gen_perf_monitor
                     conditional <= conditional + 1;
                     eligible <= eligible + 64'(!from_program_buffer);
                     eligible_taken <= eligible_taken + 64'(!from_program_buffer && outcome);
+                    eligible_btfnt_errors <= eligible_btfnt_errors +
+                        64'(!from_program_buffer && (`SCR1_MON_EXU.exu_queue.imm[31] != outcome));
                     taken <= taken + 64'(outcome);
                     backward_count <= backward_count + 64'(`SCR1_MON_EXU.exu_queue.imm[31]);
                     backward_taken <= backward_taken + 64'(outcome && `SCR1_MON_EXU.exu_queue.imm[31]);

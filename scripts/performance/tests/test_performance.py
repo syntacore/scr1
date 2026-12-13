@@ -46,6 +46,20 @@ def test_direction_and_address_can_differ(tmp_path, monkeypatch):
     assert errors["AT"] == dict(direction_errors=1,next_pc_errors=0)
 
 
+@pytest.mark.parametrize("valid,pred_taken,pred_pc", [(0, 0, 8), (1, 1, 8), (1, 0, 4), (1, 0, 8)])
+def test_btfnt_forward_target_equals_fallthrough(tmp_path, monkeypatch, valid, pred_taken, pred_pc):
+    trace = tmp_path/"events"
+    trace.write_text(f"R 0 00000004 1 1 00000008 {valid} {pred_taken} {pred_pc:08x} 0 00000000\n")
+    monkeypatch.setattr(oracle, "load_text", lambda _: {4: 0x263})
+    counts = dict(instret=1, conditional=1, taken=1, direct=0, indirect=0, direction_errors=1, next_pc_errors=0)
+    if (valid, pred_taken, pred_pc) == (1, 0, 8):
+        errors, _ = oracle.verify_trace(trace, None, "BTFNT", counts)
+        assert errors["BTFNT"] == dict(direction_errors=1, next_pc_errors=0)
+    else:
+        with pytest.raises(ValueError):
+            oracle.verify_trace(trace, None, "BTFNT", counts)
+
+
 def test_missing_or_failed_test():
     for result in ("","hello.hex OK __FAIL","hello.hex OK PASS\nhello.hex OK PASS"):
         with pytest.raises(ValueError):

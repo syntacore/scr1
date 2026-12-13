@@ -30,10 +30,13 @@ def parse_log(log, results, expected, mode):
                 raise ValueError(f"Invalid signature for {name}")
             signatures[name] = dict(signature_bytes=int(length), signature_hash=checksum)
         elif line.startswith("PERF_ELIGIBLE "):
-            _, name, count, taken = line.split()
+            _, name, count, taken, *btfnt_errors = line.split()
             if name in eligible:
                 raise ValueError("Repeated eligibility snapshot")
             eligible[name] = dict(eligible=int(count), eligible_taken=int(taken))
+            if btfnt_errors:
+                errors, = btfnt_errors
+                eligible[name]["eligible_btfnt_errors"] = int(errors)
         elif line.startswith("PERF_BUS "):
             _, name, *values = line.split()
             if name in buses:
@@ -49,13 +52,21 @@ def parse_log(log, results, expected, mode):
             raise ValueError(f"Negative counter for {name}")
         b, t, back, bt = (row[k] for k in ("conditional", "taken", "backward", "backward_taken"))
         p, md, mn = (row[k] for k in ("predictions", "direction_errors", "next_pc_errors"))
+        full_btfnt_errors = (back - bt) + (t - bt)
+        if row["eligible"] == b and row.get("eligible_btfnt_errors", full_btfnt_errors) != full_btfnt_errors:
+            raise ValueError(f"BTFNT eligibility and branch profile disagree for {name}")
+        expected_errors = 0
+        if mode == "AT":
+            expected_errors = row["eligible"] - row["eligible_taken"]
+        elif mode == "BTFNT":
+            expected_errors = row["eligible_btfnt_errors"]
         if not (row["cycles"] > 0 and row["instret"] > 0 and 0 <= bt <= min(back, t)
                 and t - bt <= b - back and b + row["direct"] + row["indirect"] <= row["instret"]
                 and 0 <= mn <= md <= p <= row["eligible"] <= b
                 and row["eligible_taken"] <= min(row["eligible"], t)
-                and p == (row["eligible"] if mode == "AT" else 0)
-                and md == (p-row["eligible_taken"] if mode == "AT" else 0)):
-            raise ValueError(f"Inconsistent AT/OFF counters for {name}")
+                and p == (row["eligible"] if mode in ("AT", "BTFNT") else 0)
+                and md == expected_errors):
+            raise ValueError(f"Inconsistent {mode} counters for {name}")
     return stats
 
 

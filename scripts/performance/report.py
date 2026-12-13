@@ -1,6 +1,6 @@
 def write(out, rows, tests):
     benchmarks = [r for r in rows if r["imem_pattern"] == r["dmem_pattern"] == "FFFFFFFF"]
-    lines = ["# SCR1 Always Taken", "",
+    lines = ["# SCR1 static branch prediction", "",
              f"MAX/AHB, RV32IMC, TRACE=0. All {tests} applicable tests passed in each measured mode. "
              "The manifest identifies the source, compiler, simulator and frozen ELF/HEX images. "
              "The functional directory records each testbench verdict and retirement checksum.", "",
@@ -14,9 +14,9 @@ def write(out, rows, tests):
         lines.append(f"| {row['workload']} | {row['mode']} | {row['cycles']} | {row['instret']} | "
                      f"{row['direction_errors']} | {row['next_pc_errors']} | {row['speedup']:.3f}× |")
     for row in benchmarks:
-        if row["mode"] == "AT" and row["workload"] in ("coremark", "dhrystone21", "nested"):
+        if row["mode"] in ("AT", "BTFNT") and row["workload"] in ("coremark", "dhrystone21", "nested"):
             base = next(r for r in benchmarks if r["mode"] == "OFF" and r["workload"] == row["workload"])
-            lines.append(f"\n{row['workload']} used {row['cycles'] - base['cycles']:+,} cycles with AT. "
+            lines.append(f"\n{row['workload']} used {row['cycles'] - base['cycles']:+,} cycles with {row['mode']}. "
                          f"Late branch corrections numbered {row['recoveries']:,}, compared with "
                          f"{base['ordinary_branches']:,} ordinary taken redirects in OFF. "
                          f"Discarded IMEM responses changed from {base['discarded']:,} to {row['discarded']:,}.")
@@ -27,7 +27,7 @@ def write(out, rows, tests):
               "This run is shorter than the official ten-second CoreMark minimum. "
               "Dhrystone uses 500 iterations. Normalized scores use the measured core cycles.",
               "", "Pristine and OFF include timed output when comparing whole-test retirement timing. "
-              "AT benchmark comparisons use the marked regions because printed timers vary by mode.",
+              "Cross-mode benchmark comparisons use the marked regions because printed timers vary by mode.",
               "", "Random memory tests use the Verilator seed for the AHB model’s $random calls. "
               "A new simulator process starts each case. Different request streams can experience different stalls.",
               "", "Results describe RTL cycle counts. Physical timing, area and power were not measured."]

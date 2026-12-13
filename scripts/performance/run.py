@@ -1,4 +1,4 @@
-"""Reproduce the SCR1 Always Taken experiment using the repository Makefiles."""
+"""Compare SCR1 static branch predictors using the repository Makefiles."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import gzip
@@ -127,10 +127,9 @@ def run_tb(sim, images, names, run, args, mode, patterns, seed, markers=None):
     return log, stats
 
 
-def markers(elf, region):
-    symbols = {parts[2]: parts[0] for line in capture(PREFIX+"nm", str(elf)).splitlines()
-               if len(parts := line.split()) == 3}
-    return [symbols[f"{region}_{end}"] for end in ("start", "stop")]
+def symbols(elf):
+    return {parts[2]: parts[0] for line in capture(PREFIX+"nm", str(elf)).splitlines()
+            if len(parts := line.split()) == 3}
 
 
 def raw_row(name, mode, item, region, row, errors, trace_hash, patterns, seed):
@@ -170,7 +169,8 @@ def measured(sim, images, name, region, patterns, seed, mode, out, work, args):
     dest.mkdir(parents=True, exist_ok=True)
     item = images[name+".hex"]
     elf = item["file"].with_suffix(".elf")
-    bounds = markers(elf, region)
+    addresses = symbols(elf)
+    bounds = [addresses[f"{region}_{end}"] for end in ("start", "stop")]
     checkpoint = dest/"checkpoint.json"
     if args.resume and checkpoint.exists():
         hashes = json.loads(checkpoint.read_text())
@@ -200,8 +200,16 @@ def measured(sim, images, name, region, patterns, seed, mode, out, work, args):
             if row != prev or digest(run/"events.txt") != first_trace:
                 raise ValueError(f"{workload}: deterministic repeat mismatch")
         else:
-            errors, arch_hash = oracle.verify_trace(run/"events.txt", elf, mode, row)
+            expected_sites = CONFIG["sites"].get(region, {}) if name == "branch_prediction" else {}
+            sites = {int(addresses[label], 16): dict(label=label, retired=0, taken=0, btfnt_errors=0)
+                     for label in expected_sites}
+            errors, arch_hash = oracle.verify_trace(run/"events.txt", elf, mode, row, sites)
             result = raw_row(workload, mode, item, region, row, errors, arch_hash, patterns, seed)
+            for pc, site in sites.items():
+                if [site[k] for k in ("retired", "taken", "btfnt_errors")] != expected_sites[site["label"]]:
+                    raise ValueError(f"Unexpected branch profile for {site['label']} at {pc:#x}: {site}")
+            if sites:
+                result["branch_sites"] = {f"{pc:08x}": site for pc, site in sites.items()}
             result.update(run_id=out.name, markers=bounds, repeat_count=1 if seed else 2)
             if args.trace_events or name == "branch_prediction":
                 pack(run/"events.txt", dest/"events.txt.gz")
@@ -225,7 +233,8 @@ def matrix(suite, seed_option):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=["baseline", "smoke", "full", "memory"], default="smoke")
-    parser.add_argument("--modes", nargs="+", choices=["pristine", "OFF", "AT"])
+    policies = ["pristine", "OFF", "AT", "BTFNT"]
+    parser.add_argument("--modes", nargs="+", choices=policies)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--seed", type=int, nargs="+")
     parser.add_argument("--timeout", type=int, default=CONFIG["timeout"])
@@ -234,14 +243,14 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--trace-events", action="store_true")
     args = parser.parse_args()
-    modes = args.modes or (["pristine", "OFF"] if args.suite == "baseline" else ["OFF", "AT"])
+    modes = args.modes or (policies[:2] if args.suite == "baseline" else policies[1:])
     if "OFF" not in modes or len(set(modes)) != len(modes):
         parser.error("Choose unique modes including OFF for paired comparisons")
     if min(args.timeout, args.jobs, *(args.seed or [1])) < 1:
         parser.error("Timeout, jobs and seeds must be positive")
     if args.seed and (args.suite != "memory" or len(set(args.seed)) != len(args.seed)):
         parser.error("Supply unique seeds for the memory suite")
-    modes = sorted(modes, key=["pristine", "OFF", "AT"].index)
+    modes = sorted(modes, key=policies.index)
     targets = CONFIG["targets"] if args.suite in ("baseline", "full") else ["hello", "branch_prediction"]
     if args.suite == "memory":
         targets += ["coremark", "dhrystone21"]
@@ -307,7 +316,7 @@ def main():
             functionality[mode] = stats
             if mode == "OFF" and "pristine" in functionality and stats != functionality["pristine"]:
                 raise ValueError("Pristine and OFF differ in functional counters or retirement timing")
-            if mode == "AT":
+            if mode in ("AT", "BTFNT"):
                 for n, s in stats.items():
                     if s.get("signature_hash") != functionality["OFF"][n].get("signature_hash"):
                         raise ValueError(f"Memory signature mismatch for {n}")
@@ -322,6 +331,10 @@ def main():
         for row in measured_rows:
             ref = base[row["workload"],row["seed"],row["imem_pattern"],row["dmem_pattern"]]
             compare(ref, row)
+            if row["mode"] in ("AT", "BTFNT"):
+                for key, expected in ref["oracle"][row["mode"]].items():
+                    if row["conditional"][key] != expected:
+                        raise ValueError(f"{row['mode']} {key} differs from OFF oracle for {row['workload']}")
             if row["mode"] == "pristine" and any(ref[k] != row[k] for k in (
                     "cycles", "timing_hash", "conditional", "recovery", "redirects", "imem_requests", "discarded_responses")):
                 raise ValueError("Pristine timing differs from OFF")

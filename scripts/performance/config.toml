@@ -1,7 +1,25 @@
 pristine = "6a4ed70df7f45f639d9b066e44d13eff760357eb"
 targets = ["hello", "isr_sample", "riscv_isa", "riscv_arch", "riscv_compliance", "coremark", "dhrystone21", "branch_prediction"]
-micro_regions = ["straight", "alternating", "lfsr", "nested"]
+micro_regions = ["straight", "alternating", "lfsr", "nested", "backward"]
 timeout = 300
 coremark_iterations = 1
 dhrystone_iterations = 500
 memory_timeout_cycles = 12000000
+
+# Expected retirements, taken outcomes and BTFNT direction errors at each PC.
+[sites.scr1_roi]
+site_loop = [4, 3, 1]
+site_forward_taken = [1, 1, 1]
+site_forward_nt = [1, 0, 0]
+site_backward_nt = [1, 0, 1]
+site_zero_nt = [1, 0, 0]
+
+[sites.alternating]
+site_alternating = [32, 16, 16]
+
+[sites.lfsr]
+# 64 steps of the 0xb400 LFSR starting at 1 produce 37 zero low bits.
+site_lfsr = [64, 37, 37]
+
+[sites.backward]
+site_backward_taken = [4, 4, 0]

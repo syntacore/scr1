@@ -13,13 +13,16 @@ BPU             ?= OFF
 PERF_MONITOR    ?= 0
 PERF_SEED       ?=
 
-ifeq ($(BPU),AT)
-    ifneq ($(CFG),MAX)
-        $(error BPU=AT requires CFG=MAX)
+BPU_MODE_AT     := 1
+BPU_MODE_BTFNT  := 2
+ifneq ($(BPU),OFF)
+    ifeq ($(BPU_MODE_$(BPU)),)
+        $(error Unsupported BPU=$(BPU). Implemented modes are OFF, AT and BTFNT)
     endif
-    export BPU_DEF := +define+SCR1_BPU_MODE=1
-else ifneq ($(BPU),OFF)
-    $(error Unsupported BPU=$(BPU). Implemented modes are OFF and AT)
+    ifneq ($(CFG),MAX)
+        $(error BPU=$(BPU) requires CFG=MAX)
+    endif
+    export BPU_DEF := +define+SCR1_BPU_MODE=$(BPU_MODE_$(BPU))
 endif
 
 ifeq ($(PERF_MONITOR),1)

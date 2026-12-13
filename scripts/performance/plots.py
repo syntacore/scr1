@@ -22,7 +22,9 @@ def table(path, rows):
 
 
 def chart(folder, name, rows, columns, reference=None):
-    modes = sorted({r["mode"] for r in rows}, key=["OFF", "AT"].index)
+    colors = {"OFF": "#456583", "AT": "#d17433", "BTFNT": "#26816b"}
+    modes = [mode for mode in colors if any(r["mode"] == mode for r in rows)]
+    width = 0.8 / len(modes)
     names = sorted({r["workload"] for r in rows})
     lookup = {(r["workload"],r["mode"]):r for r in rows}
     fig, axes = plt.subplots(len(columns), 1, figsize=(8, 2.8*len(columns)+0.8), squeeze=False, layout="constrained")
@@ -33,13 +35,13 @@ def chart(folder, name, rows, columns, reference=None):
             for i, workload in enumerate(names):
                 value = lookup[workload,mode][field]
                 csv_rows.append(dict(workload=workload, mode=mode, metric=field, value=value))
-                x = i+(m-(len(modes)-1)/2)*0.36
+                x = i+(m-(len(modes)-1)/2)*width
                 if value is None:
                     ax.text(x, 0.02, "N/A", transform=ax.get_xaxis_transform(), ha="center", fontsize=7)
                 else:
                     xs.append(x)
                     ys.append(value)
-            ax.bar(xs, ys, width=0.34, label=mode, color={"OFF":"#456583","AT":"#d17433"}[mode])
+            ax.bar(xs, ys, width=width*0.95, label=mode, color=colors[mode])
         if reference is not None:
             ax.axhline(reference, color="gray", lw=1, ls="--")
         ax.set_ylabel(label)
@@ -56,32 +58,34 @@ def chart(folder, name, rows, columns, reference=None):
 def memory_plot(folder, rows):
     groups = {}
     for row in rows:
-        if row["mode"] == "AT":
-            groups.setdefault((row["workload"],row["imem_pattern"],row["dmem_pattern"]), []).append(row)
+        if row["mode"] in ("AT", "BTFNT"):
+            groups.setdefault((row["mode"],row["workload"],row["imem_pattern"],row["dmem_pattern"]), []).append(row)
+    if not groups:
+        return
     summary = []
     rng = random.Random(5741)
-    for (name, imem, dmem), group in sorted(groups.items()):
+    for (mode, name, imem, dmem), group in sorted(groups.items()):
         vals = [r["speedup"] for r in group]
         lo = hi = None
         if group[0]["seed"] is not None and len(vals) >= 2:
             samples = sorted(median(rng.choices(vals,k=len(vals))) for _ in range(10000))
             lo, hi = samples[249], samples[9749]
-        summary.append(dict(workload=name, imem=imem, dmem=dmem, n=len(vals), median=median(vals),
+        summary.append(dict(mode=mode, workload=name, imem=imem, dmem=dmem, n=len(vals), median=median(vals),
                             minimum=min(vals), maximum=max(vals), ci_low=lo, ci_high=hi))
     table(folder/"14_memory_sensitivity.csv", summary)
     patterns = sorted({(r["imem"],r["dmem"]) for r in summary})
     fig, ax = plt.subplots(figsize=(9,4.2), layout="constrained")
-    workloads = sorted({r["workload"] for r in summary})
-    for j, name in enumerate(workloads):
-        for r in (v for v in summary if v["workload"] == name):
+    series = sorted({(r["workload"], r["mode"]) for r in summary})
+    for j, (name, mode) in enumerate(series):
+        for r in (v for v in summary if (v["workload"], v["mode"]) == (name, mode)):
             i = patterns.index((r["imem"],r["dmem"]))
             y = r["median"]
             err = None if r["ci_low"] is None else [[y-r["ci_low"]],[r["ci_high"]-y]]
-            ax.errorbar(i+(j-(len(workloads)-1)/2)*0.14, y, yerr=err, marker="o",
-                        color=f"C{j}", label=name if i == 0 else None, capsize=3)
+            ax.errorbar(i+(j-(len(series)-1)/2)*0.8/len(series), y, yerr=err, marker="o",
+                        color=f"C{j}", label=f"{name} {mode}" if i == 0 else None, capsize=3)
     labels = {"FFFFFFFF":"normal", "00000001":"max", "00000000":"random"}
     ax.set_xticks(range(len(patterns)), [f"{labels[i]}/{labels[d]}" for i,d in patterns])
-    ax.set(xlabel="IMEM / DMEM delay", ylabel="OFF cycles / AT cycles", title="MAX/AHB · median paired speedup and 95% bootstrap CI")
+    ax.set(xlabel="IMEM / DMEM delay", ylabel="Speedup vs OFF (×)", title="MAX/AHB · median paired speedup and 95% bootstrap CI")
     ax.axhline(1,ls="--",color="gray")
     ax.legend()
     for ext in ("svg","png"):
