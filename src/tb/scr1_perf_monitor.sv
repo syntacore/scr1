@@ -12,9 +12,11 @@ if (1) begin : gen_perf_monitor
     longint unsigned cycle_start, instret_start;
     longint unsigned commit_hash, timing_hash;
     longint unsigned direct_redirects, indirect_redirects;
+    longint unsigned direct_eligible, direct_predictions, direct_errors, direct_recoveries;
     longint unsigned recovery_start, completed, censored, latency_sum, active_cycles;
+    longint unsigned predicted_recovery_cycles;
     logic [31:0] recovery_target;
-    bit recovering, from_program_buffer;
+    bit recovering, recovering_prediction, from_program_buffer;
     longint unsigned eligible, eligible_taken, eligible_btfnt_errors;
 
     always @(posedge `SCR1_MON_PIPE.clk) begin
@@ -31,6 +33,7 @@ if (1) begin : gen_perf_monitor
     wire branch = `SCR1_MON_EXU.exu_queue.branch_req;
     wire jump = `SCR1_MON_EXU.exu_queue.jump_req;
     wire indirect = `SCR1_MON_EXU.exu_queue.sum2_op == SCR1_SUM2_OP_REG_IMM;
+    wire direct_jump = jump && !indirect;
     wire outcome = `SCR1_MON_EXU.branch_taken;
     wire [31:0] successor = `SCR1_MON_EXU.exu2csr_pc_next_o;
 `ifdef SCR1_BPU_MODE
@@ -46,7 +49,7 @@ if (1) begin : gen_perf_monitor
         (!(retire && (branch || jump)) || `SCR1_MON_EXU.exu2csr_take_irq_o);
 `endif
     wire redirect = `SCR1_MON_PIPE.new_pc_req;
-    wire start_recovery = redirect && retire && branch && !system_redirect;
+    wire start_recovery = redirect && retire && (branch || direct_jump) && !system_redirect;
     wire deliver = `SCR1_MON_PIPE.ifu2idu_vd && `SCR1_MON_PIPE.idu2ifu_rdy &&
                    !redirect && !`SCR1_MON_PIPE.stop_fetch;
     wire discard = `SCR1_MON_IFU.imem_resp_received &&
@@ -76,6 +79,11 @@ if (1) begin : gen_perf_monitor
             finished <= 0;
             direct_redirects <= 0;
             indirect_redirects <= 0;
+            direct_eligible <= 0;
+            direct_predictions <= 0;
+            direct_errors <= 0;
+            direct_recoveries <= 0;
+            predicted_recovery_cycles <= 0;
             recovering <= 0;
             completed <= 0;
             censored <= 0;
@@ -112,6 +120,8 @@ if (1) begin : gen_perf_monitor
             active <= 0;
             finished <= 1;
             $display("PERF_ELIGIBLE %0s %0d %0d %0d", test_file, eligible, eligible_taken, eligible_btfnt_errors);
+            $display("PERF_DIRECT %0s %0d %0d %0d %0d %0d", test_file, direct_eligible,
+                     direct_predictions, direct_errors, direct_recoveries, predicted_recovery_cycles);
             $display("PERF_BUS %0s %0d %0d %0d %0d %0d %0d %0d %0d %0d",
                      test_file, direct_redirects, indirect_redirects, completed,
                      censored + 64'(recovering), latency_sum, active_cycles, instret_start,
@@ -125,6 +135,7 @@ if (1) begin : gen_perf_monitor
         end else if (active) begin
             if (recovering) begin
                 active_cycles <= active_cycles + 1;
+                predicted_recovery_cycles <= predicted_recovery_cycles + 64'(recovering_prediction);
                 if (redirect || `SCR1_MON_PIPE.stop_fetch) begin
                     censored <= censored + 1;
                     recovering <= 0;
@@ -137,11 +148,13 @@ if (1) begin : gen_perf_monitor
             end
             if (start_recovery) begin
                 recovering <= 1;
+                recovering_prediction <= pv;
                 recovery_start <= ticks;
                 recovery_target <= `SCR1_MON_PIPE.new_pc;
             end
             if (retire && jump && redirect && !system_redirect) begin
-                direct_redirects <= direct_redirects + 64'(!indirect);
+                direct_redirects <= direct_redirects + 64'(!indirect && !pv);
+                direct_recoveries <= direct_recoveries + 64'(!indirect && pv);
                 indirect_redirects <= indirect_redirects + 64'(indirect);
             end
             ticks <= ticks + 1;
@@ -177,7 +190,14 @@ if (1) begin : gen_perf_monitor
                     recoveries <= recoveries + 64'(!system_redirect && pv && `SCR1_MON_PIPE.new_pc_req);
                     ordinary_branches <= ordinary_branches + 64'(!system_redirect && !pv && `SCR1_MON_PIPE.new_pc_req);
                 end
-                direct_count <= direct_count + 64'(jump && !indirect);
+                if (direct_jump) begin
+                    direct_count <= direct_count + 1;
+                    direct_eligible <= direct_eligible + 64'(!from_program_buffer);
+                    direct_predictions <= direct_predictions + 64'(pv);
+                    direct_errors <= direct_errors + 64'(pv && pn != successor);
+                    if (pv && !pt) $fatal(1, "Predicted direct jump must be Taken at %h", pc);
+                end
+                if (jump && indirect && pv) $fatal(1, "Unexpected indirect prediction at %h", pc);
                 indirect_count <= indirect_count + 64'(jump && indirect);
             end
         end

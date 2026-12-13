@@ -13,6 +13,11 @@ from scripts.performance import metrics, oracle, parse, run
     (0x8082, ("indirect", 2, 0)),
     (0x9002, ("other", 2, 0)),
     (0xa001, ("direct", 2, 0)),
+    (0x800000ef, ("direct", 4, -1048576)),
+    (0x7ffff06f, ("direct", 4, 1048574)),
+    (0x3001, ("direct", 2, -2048)),
+    (0xaffd, ("direct", 2, 2046)),
+    (0x1067, ("other", 4, 0)),
 ])
 def test_decode(opcode, expected):
     assert oracle.decode(opcode) == expected
@@ -68,6 +73,27 @@ def test_missing_or_failed_test():
         parse.parse_log("PERF hello.hex 0", "hello.hex OK PASS",["hello.hex"],"OFF")
     with pytest.raises(ValueError):
         parse.validate_benchmark("coremark","Test passed")
+
+
+@pytest.mark.parametrize("opcode,pc,target,rd,link", [
+    (0x0040036f, 4, 8, 6, 8),       # JAL t1, fallthrough
+    (0x3ffd, 0, 0xfffffffe, 1, 2),  # C.JAL -2 across address zero
+    (0xa009, 0xfffffffe, 0, 0, 0),  # C.J +2 with wrap
+])
+def test_direct_target_and_link(tmp_path, monkeypatch, opcode, pc, target, rd, link):
+    trace = tmp_path/"events"
+    monkeypatch.setattr(oracle, "load_text", lambda _: {pc: opcode})
+    counts = dict(instret=1, conditional=0, taken=0, direct=1, indirect=0, direction_errors=0,
+                  next_pc_errors=0, direct_predictions=1, direct_errors=0)
+    for valid, taken, prediction, wb in [(1, 1, target, link), (0, 1, target, link),
+                                          (1, 0, target, link), (1, 1, target ^ 2, link),
+                                          (1, 1, target, link ^ 2)]:
+        trace.write_text(f"R 0 {pc:08x} 0 0 {target:08x} {valid} {taken} {prediction:08x} {rd} {wb:08x}\n")
+        if (valid, taken, prediction, wb) == (1, 1, target, link):
+            oracle.verify_trace(trace, None, "BTFNT_JAL", counts)
+        else:
+            with pytest.raises(ValueError):
+                oracle.verify_trace(trace, None, "BTFNT_JAL", counts)
 
 
 def test_failed_process_and_watchdog(tmp_path):

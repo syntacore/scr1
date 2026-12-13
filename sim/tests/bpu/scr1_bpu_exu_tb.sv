@@ -65,6 +65,43 @@ module scr1_bpu_exu_tb;
         issue = 0;
         tick();
     endtask
+    task automatic check_jump(bit indirect, bit compressed, bit wrong_pc, bit take_irq);
+        logic [31:0] link, target, resolved;
+        bit flush;
+        link = curr + (compressed ? 2 : 4);
+        target = indirect ? 32'h382 : curr + 10;
+        resolved = take_irq ? 32'h880 : target;
+        flush = indirect || wrong_pc || take_irq;
+        cmd = '0;
+        cmd.jump_req = 1;
+        cmd.instr_rvc = compressed;
+        cmd.imm = indirect ? target : 10;
+        cmd.sum2_op = indirect ? SCR1_SUM2_OP_REG_IMM : SCR1_SUM2_OP_PC_IMM;
+        cmd.rd_addr = compressed ? 1 : 5;
+        cmd.rd_wb_sel = SCR1_RD_WB_INC_PC;
+        cmd.pred.valid = !indirect;
+        cmd.pred.taken = !indirect;
+        cmd.pred.next_pc = wrong_pc ? link : target;
+`ifdef SCR1_TRGT_SIMULATION
+        cmd.pred.instr_pc = curr;
+`endif
+        issue = 1;
+        tick();
+        irq = take_irq;
+        cmd = '0;
+        cmd.rd_addr = 6;
+        cmd.rd_wb_sel = SCR1_RD_WB_IMM;
+        #1;
+        if (!retire || !write_gpr || dut.exu2mprf_rd_data_o != link ||
+            dut.exu2mprf_rd_addr_o != (compressed ? 1 : 5) || dut.exu2csr_pc_next_o != target ||
+            redirect != flush || (flush && redirect_pc != resolved)) $fatal(1, "Jump resolution");
+        tick();
+        if (curr != resolved || write_gpr == flush) $fatal(1, "Younger command after jump");
+        irq = 0;
+        issue = 0;
+        tick();
+    endtask
+
     initial begin
         logic [31:0] expected_pc;
         tick();
@@ -137,7 +174,12 @@ module scr1_bpu_exu_tb;
             check_btfnt(0, t == 1);
             check_btfnt(4, t == 1); // target == fallthrough
         end
-        $display("PASS branch retirement, correction, IRQ, breakpoint, debug priority and self-loop");
+        check_jump(0, 0, 0, 0);
+        check_jump(0, 1, 0, 0);
+        check_jump(0, 0, 1, 0);
+        check_jump(0, 1, 0, 1);
+        check_jump(1, 0, 0, 0);
+        $display("PASS branch and jump resolution, link, IRQ, breakpoint, debug priority and self-loop");
         $finish;
     end
 endmodule

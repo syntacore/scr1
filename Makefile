@@ -15,9 +15,10 @@ PERF_SEED       ?=
 
 BPU_MODE_AT     := 1
 BPU_MODE_BTFNT  := 2
+BPU_MODE_BTFNT_JAL := 3
 ifneq ($(BPU),OFF)
     ifeq ($(BPU_MODE_$(BPU)),)
-        $(error Unsupported BPU=$(BPU). Implemented modes are OFF, AT and BTFNT)
+        $(error Unsupported BPU=$(BPU). Implemented modes are OFF, AT, BTFNT and BTFNT_JAL)
     endif
     ifneq ($(CFG),MAX)
         $(error BPU=$(BPU) requires CFG=MAX)
@@ -345,11 +346,12 @@ build_verilator: | $(bld_dir)
 	$(MAKE) -C $(root_dir)/sim build_verilator
 
 test_bpu: | $(bld_dir)
-	set -e; for top in scr1_bpu_tb scr1_bpu_ifu_tb scr1_bpu_exu_tb; do \
+	set -e; for fixture in scr1_bpu_tb:3 scr1_bpu_ifu_tb:1 scr1_bpu_ifu_tb:3 scr1_bpu_exu_tb:3; do \
+	    top=$${fixture%:*}; mode=$${fixture#*:}; dir=$(bld_dir)/$$top-$$mode; \
 	    verilator --binary --timing --assert -Wno-fatal --top-module $$top \
-	        -DSCR1_CFG_RV32IMC_MAX -DSCR1_BPU_MODE=1 -Isrc/includes \
-	        --Mdir $(bld_dir)/$$top src/core/pipeline/scr1_pipe_bpu.sv \
+	        -DSCR1_CFG_RV32IMC_MAX -DSCR1_BPU_MODE=$$mode -Isrc/includes \
+	        --Mdir $$dir src/core/pipeline/scr1_pipe_bpu.sv \
 	        src/core/pipeline/scr1_pipe_ifu.sv src/core/pipeline/scr1_pipe_exu.sv \
 	        src/core/pipeline/scr1_pipe_ialu.sv src/core/pipeline/scr1_pipe_lsu.sv sim/tests/bpu/$$top.sv; \
-	    $(bld_dir)/$$top/V$$top; \
+	    $$dir/V$$top; \
 	done

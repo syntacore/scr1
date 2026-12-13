@@ -20,7 +20,7 @@ def load_text(path):
 
 
 def decode(ins):
-    """Return instruction class, length and signed conditional displacement."""
+    """Return instruction class, length and signed PC-relative displacement."""
     if ins & 3 != 3:
         op = ins >> 13 & 7
         if ins & 3 == 1 and op in (6, 7):
@@ -28,7 +28,10 @@ def decode(ins):
             imm = sum(((ins >> src) & 1) << dst for src, dst in bits)
             return "conditional", 2, (imm ^ 256) - 256
         if ins & 3 == 1 and op in (1, 5):
-            return "direct", 2, 0
+            bits = [(12, 11), (11, 4), (10, 9), (9, 8), (8, 10), (7, 6),
+                    (6, 7), (5, 3), (4, 2), (3, 1), (2, 5)]
+            imm = sum(((ins >> src) & 1) << dst for src, dst in bits)
+            return "direct", 2, (imm ^ 2048) - 2048
         if (ins & 0xe07f) == 0x8002 and (ins >> 7 & 31):
             return "indirect", 2, 0
         return "other", 2, 0
@@ -36,7 +39,14 @@ def decode(ins):
     if opcode == 0x63 and (ins >> 12 & 7) in (0, 1, 4, 5, 6, 7):
         imm = ((ins >> 31) << 12) | ((ins >> 7 & 1) << 11) | ((ins >> 25 & 63) << 5) | (ins >> 7 & 30)
         return "conditional", 4, (imm ^ 4096) - 4096
-    return {0x6f: "direct", 0x67: "indirect"}.get(opcode, "other"), 4, 0
+    if opcode == 0x6f:
+        imm = ((ins >> 31) << 20) | (ins & 0xff000) | ((ins >> 20 & 1) << 11) | ((ins >> 21 & 1023) << 1)
+        return "direct", 4, (imm ^ 1048576) - 1048576
+    return ("indirect" if ins & 0x707f == 0x67 else "other"), 4, 0
+
+
+def conditional_policy(mode):
+    return "BTFNT" if mode == "BTFNT_JAL" else mode
 
 
 def verify_trace(path, elf, mode, counters, sites=None):
@@ -46,7 +56,8 @@ def verify_trace(path, elf, mode, counters, sites=None):
     digest = hashlib.sha256()
     errors = {p: dict(direction_errors=0, next_pc_errors=0) for p in ("ANT", "AT", "BTFNT")}
     expected_pc = None
-    active = mode in ("AT", "BTFNT")
+    branch_policy = conditional_policy(mode)
+    active = branch_policy in ("AT", "BTFNT")
     with path.open() as stream:
         for line in stream:
             if line.startswith("S "):
@@ -64,8 +75,19 @@ def verify_trace(path, elf, mode, counters, sites=None):
             counts[kind] += 1
             digest.update(f"{pc_hex} {nxt} {rd} {wb}\n".encode())
             conditional = kind == "conditional"
-            if bool(int(b)) != conditional or bool(int(v)) != (active and conditional):
+            predict_jump = mode == "BTFNT_JAL" and kind == "direct"
+            if bool(int(b)) != conditional or bool(int(v)) != ((active and conditional) or predict_jump):
                 raise ValueError(f"Prediction coverage or decode mismatch at {pc_hex}")
+            if kind == "direct":
+                ins = text[pc]
+                link_rd = int((ins >> 13 & 7) == 1) if length == 2 else (ins >> 7 & 31)
+                link = (pc + length) & 0xffffffff if link_rd else 0
+                target = (pc + delta) & 0xffffffff
+                if successor != target or int(rd) != link_rd or int(wb, 16) != link:
+                    raise ValueError(f"Incorrect direct jump target or link at {pc_hex}")
+                if predict_jump and (p != "1" or int(pred, 16) != target):
+                    raise ValueError(f"Incorrect direct jump prediction at {pc_hex}")
+                counts["direct_predictions"] += int(v)
             if not conditional:
                 continue
             taken = bool(int(t))
@@ -76,7 +98,7 @@ def verify_trace(path, elf, mode, counters, sites=None):
             for policy, direction in (("ANT", False), ("AT", True), ("BTFNT", delta < 0)):
                 errors[policy]["direction_errors"] += direction != taken
                 errors[policy]["next_pc_errors"] += (target if direction else seq) != successor
-                if policy == mode and (bool(int(p)) != direction or int(pred, 16) != (target if direction else seq)):
+                if policy == branch_policy and (bool(int(p)) != direction or int(pred, 16) != (target if direction else seq)):
                     raise ValueError(f"Incorrect {mode} metadata at {pc_hex}")
             if sites is not None and pc in sites:
                 site = sites[pc]
@@ -87,7 +109,9 @@ def verify_trace(path, elf, mode, counters, sites=None):
         if counts[key] != counters[key]:
             raise ValueError(f"{key} differs between ELF trace and monitor")
     if active:
-        for key in errors[mode]:
-            if errors[mode][key] != counters[key]:
+        for key in errors[branch_policy]:
+            if errors[branch_policy][key] != counters[key]:
                 raise ValueError(f"{mode} {key} differs from oracle")
+    if mode == "BTFNT_JAL" and (counts["direct_predictions"] != counters["direct_predictions"] or counters["direct_errors"]):
+        raise ValueError("Direct jump counters differ from ELF trace")
     return errors, digest.hexdigest()

@@ -2,6 +2,9 @@
 `include "scr1_arch_types.svh"
 
 module scr1_bpu_ifu_tb;
+    localparam bit TEST_JAL = `SCR1_BPU_MODE == SCR1_BPU_BTFNT_JAL;
+    localparam logic [31:0] FIRST_INSTR = TEST_JAL ? 32'h00a000ef : 32'h00000563; // +10
+    localparam logic [31:0] SPLIT_INSTR = TEST_JAL ? 32'h0080006f : 32'h00000463; // +8
     bit clk, rst_n, ack, redirect, ready, stop, pbuf;
     logic [31:0] new_pc, addr, data, instr;
     type_scr1_mem_resp_e resp;
@@ -15,7 +18,7 @@ module scr1_bpu_ifu_tb;
         .exu2ifu_pc_new_req_i(redirect), .exu2ifu_pc_new_i(new_pc),
         .hdu2ifu_pbuf_fetch_i(pbuf), .ifu2hdu_pbuf_rdy_o(),
         .hdu2ifu_pbuf_vd_i(pbuf), .hdu2ifu_pbuf_err_i(1'b0),
-        .hdu2ifu_pbuf_instr_i(32'h00000463), .idu2ifu_rdy_i(ready),
+        .hdu2ifu_pbuf_instr_i(FIRST_INSTR), .idu2ifu_rdy_i(ready),
         .ifu2idu_pred_o(pred), .ifu2idu_instr_o(instr), .ifu2idu_vd_o(valid),
         .ifu2idu_imem_err_o(error), .ifu2idu_err_rvi_hi_o()
     );
@@ -35,7 +38,7 @@ module scr1_bpu_ifu_tb;
         expect_req('h200); tick();
         redirect = 0;
         expect_req('h204); tick();
-        resp = SCR1_MEM_RESP_RDY_OK; data = 'h00000563; // BEQ +10
+        resp = SCR1_MEM_RESP_RDY_OK; data = FIRST_INSTR;
         tick();
         resp = SCR1_MEM_RESP_NOTRDY;
         repeat (3) begin
@@ -63,11 +66,11 @@ module scr1_bpu_ifu_tb;
         if (dut.q_wr_en || valid) $fatal;
         tick();
 
-        // Correct response starts a split BEQ at 0x302.
-        data = 'h0463ffff; tick();
-        data = 'h00010000; tick();
+        // Correct response starts a split instruction at 0x302.
+        data = {SPLIT_INSTR[15:0], 16'hffff}; tick();
+        data = {16'h0001, SPLIT_INSTR[31:16]}; tick();
         #1;
-        if (!valid || error || instr != 'h463 || !pred.valid || pred.next_pc != 'h30a) $fatal;
+        if (!valid || error || instr != SPLIT_INSTR || !pred.valid || pred.next_pc != 'h30a) $fatal;
         // An older redirect overrides the prediction offered by this instruction.
         redirect = 1; new_pc = 'h400; expect_req('h400);
         if (dut.pred_redirect) $fatal;

@@ -22,6 +22,9 @@
 `define SCR1_DMEM_AWIDTH        `SCR1_XLEN
 `define SCR1_DMEM_DWIDTH        `SCR1_XLEN
 
+// Static prediction policies selected by SCR1_BPU_MODE.
+localparam int SCR1_BPU_AT = 1, SCR1_BPU_BTFNT = 2, SCR1_BPU_BTFNT_JAL = 3;
+
 // TAP IDCODE
 `define SCR1_TAP_IDCODE         'hDEB11001
 

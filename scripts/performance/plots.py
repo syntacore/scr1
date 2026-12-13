@@ -22,7 +22,7 @@ def table(path, rows):
 
 
 def chart(folder, name, rows, columns, reference=None):
-    colors = {"OFF": "#456583", "AT": "#d17433", "BTFNT": "#26816b"}
+    colors = {"OFF": "#456583", "AT": "#d17433", "BTFNT": "#26816b", "BTFNT_JAL": "#8456a3"}
     modes = [mode for mode in colors if any(r["mode"] == mode for r in rows)]
     width = 0.8 / len(modes)
     names = sorted({r["workload"] for r in rows})
@@ -58,7 +58,7 @@ def chart(folder, name, rows, columns, reference=None):
 def memory_plot(folder, rows):
     groups = {}
     for row in rows:
-        if row["mode"] in ("AT", "BTFNT"):
+        if row["mode"] in ("AT", "BTFNT", "BTFNT_JAL"):
             groups.setdefault((row["mode"],row["workload"],row["imem_pattern"],row["dmem_pattern"]), []).append(row)
     if not groups:
         return
@@ -99,11 +99,18 @@ def render(out, tests):
         raise ValueError("No complete performance data")
     keys = ("workload","imem_pattern","dmem_pattern","seed")
     bases = {tuple(r[k] for k in keys):r for r in raw if r["mode"] == "OFF"}
+    btfnt = {tuple(r[k] for k in keys):r for r in raw if r["mode"] == "BTFNT"}
     rows, pairs = [], []
     for r in raw:
-        base = bases[tuple(r[k] for k in keys)]
+        key = tuple(r[k] for k in keys)
+        base = bases[key]
         identity = {k:r[k] for k in ("workload","mode",*keys[1:])}
         paired = compare(base,r)
+        paired["speedup_vs_btfnt"] = None
+        if r["mode"] == "BTFNT_JAL" and key in btfnt:
+            paired["speedup_vs_btfnt"] = compare(btfnt[key], r)["speedup"]
+            if btfnt[key]["conditional"] != r["conditional"]:
+                raise ValueError(f"{r['workload']} conditional profile differs from BTFNT")
         pairs.append(dict(**identity,**paired))
         row = dict(**identity,**metrics(r),**paired)
         b, d, i = r["conditional"], r["direct_jump"], r["instret"]
@@ -111,6 +118,8 @@ def render(out, tests):
                    eligible_coverage=ratio(100*b["predictions"],b["eligible"]),
                    direct_coverage=ratio(100*d["predictions"],d["total"]),
                    direct_accuracy=ratio(100*(d["predictions"]-d["next_pc_errors"]),d["predictions"]),
+                   direct_predictions=d["predictions"], direct_errors=d["next_pc_errors"],
+                   predicted_recovery_cycles=r["recovery"].get("predicted_recovery_cycles"),
                    recovery_occupancy=100*r["recovery"]["active_union_cycles"]/r["cycles"],
                    recovery_censored=r["recovery"]["censored"],
                    requests_per_ki=1000*r["imem_requests"]/i, discards_per_ki=1000*r["discarded_responses"]/i,
@@ -134,7 +143,8 @@ def render(out, tests):
         ("06_conditional_mpki", {"direction_mpki":"Direction errors / 1k inst.", "ant_direction_mpki":"Virtual ANT errors / 1k inst."}),
         ("07_next_pc_mpki", {"next_pc_mpki":"Wrong next PC / 1k inst."}),
         ("08_coverage", {"eligible_coverage":"Conditional coverage (%)", "direct_coverage":"Direct coverage (%)"}),
-        ("09_direct_jump", {"direct_accuracy":"Direct next-PC accuracy (%)","ordinary_direct_per_ki":"Late direct redirects / 1k inst."}),
+        ("09_direct_jump", {"direct_accuracy":"Direct next-PC accuracy (%)","ordinary_direct_per_ki":"Ordinary direct redirects / 1k inst.",
+                            "late_direct_recovery_per_ki":"Direct corrections / 1k inst."}),
         ("10_redirects", {"early_per_ki":"Early / 1k inst.", "late_conditional_recovery_per_ki":"Corrections / 1k inst.",
                          "ordinary_conditional_per_ki":"Ordinary branches / 1k inst.", "ordinary_indirect_per_ki":"Indirect / 1k inst.",
                          "system_per_ki":"System redirects / 1k inst."}),
@@ -144,6 +154,9 @@ def render(out, tests):
         ("17_stalls", {"starvation_pct":"IFU starvation (%)", "exu_stall_pct":"EXU stall (%)"})]
     for name, columns in groups:
         chart(folder,name,data,columns,1 if name=="03_speedup" else 0 if name=="04_cycle_reduction" else None)
+    jal = [r for r in data if r["mode"] == "BTFNT_JAL"]
+    if jal:
+        chart(folder, "15_jal_incremental", jal, {"speedup_vs_btfnt": "BTFNT cycles / BTFNT_JAL cycles"}, 1)
     for name,field,label in (("coremark","coremark_mhz","CoreMark / MHz"),("dhrystone21","dmips_mhz","DMIPS / MHz")):
         subset = [r for r in data if r["workload"]==name]
         if subset:

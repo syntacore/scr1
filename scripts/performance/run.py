@@ -143,13 +143,14 @@ def raw_row(name, mode, item, region, row, errors, trace_hash, patterns, seed):
                   commit_trace_sha256=trace_hash, conditional=cond, oracle=errors, seed=seed,
                   imem_pattern=patterns[0], dmem_pattern=patterns[1],
                   iterations={"coremark": 1, "dhrystone21": 500}.get(name),
-                  direct_jump=dict(total=row["direct"], eligible=row["direct"], predictions=0, next_pc_errors=0),
+                  direct_jump=dict(total=row["direct"], eligible=row["direct_eligible"],
+                                   predictions=row["direct_predictions"], next_pc_errors=row["direct_errors"]),
                   indirect_jump=dict(total=row["indirect"]),
                   redirects=dict(early=row["early"], late_conditional_recovery=row["recovery"],
-                                 late_direct_recovery=0, ordinary_conditional=row["ordinary_branch"],
+                                 late_direct_recovery=row["direct_recoveries"], ordinary_conditional=row["ordinary_branch"],
                                  ordinary_direct=row["ordinary_direct"], ordinary_indirect=row["ordinary_indirect"],
                                  system=row["system"]),
-                  recovery={k: row[k] for k in ("completed", "censored", "latency_sum", "active_union_cycles")})
+                  recovery={k: row[k] for k in ("completed", "censored", "latency_sum", "active_union_cycles", "predicted_recovery_cycles")})
     for k in ("cycles", "instret", "mcycle_delta", "minstret_delta", "cycle_start", "instret_start",
               "cycle_stop", "instret_stop", "imem_requests", "discarded_responses", "ifu_starvation_cycles",
               "exu_stall_cycles", "backpressure", "commit_hash", "timing_hash"):
@@ -196,6 +197,8 @@ def measured(sim, images, name, region, patterns, seed, mode, out, work, args):
             raise ValueError(f"{name} CSR cross-check failed")
         if region == "straight" and (row["conditional"] != 0 or row["instret"] != 12):
             raise ValueError("Straight-line marker boundaries are incorrect")
+        if region == "jumps" and (row["direct"], row["indirect"]) != (4, 4):
+            raise ValueError("Nested call test must retire four direct and four indirect jumps")
         if attempt:
             if row != prev or digest(run/"events.txt") != first_trace:
                 raise ValueError(f"{workload}: deterministic repeat mismatch")
@@ -233,7 +236,7 @@ def matrix(suite, seed_option):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=["baseline", "smoke", "full", "memory"], default="smoke")
-    policies = ["pristine", "OFF", "AT", "BTFNT"]
+    policies = ["pristine", "OFF", "AT", "BTFNT", "BTFNT_JAL"]
     parser.add_argument("--modes", nargs="+", choices=policies)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--seed", type=int, nargs="+")
@@ -316,7 +319,7 @@ def main():
             functionality[mode] = stats
             if mode == "OFF" and "pristine" in functionality and stats != functionality["pristine"]:
                 raise ValueError("Pristine and OFF differ in functional counters or retirement timing")
-            if mode in ("AT", "BTFNT"):
+            if mode in ("AT", "BTFNT", "BTFNT_JAL"):
                 for n, s in stats.items():
                     if s.get("signature_hash") != functionality["OFF"][n].get("signature_hash"):
                         raise ValueError(f"Memory signature mismatch for {n}")
@@ -331,8 +334,8 @@ def main():
         for row in measured_rows:
             ref = base[row["workload"],row["seed"],row["imem_pattern"],row["dmem_pattern"]]
             compare(ref, row)
-            if row["mode"] in ("AT", "BTFNT"):
-                for key, expected in ref["oracle"][row["mode"]].items():
+            if row["mode"] in ("AT", "BTFNT", "BTFNT_JAL"):
+                for key, expected in ref["oracle"][oracle.conditional_policy(row["mode"])].items():
                     if row["conditional"][key] != expected:
                         raise ValueError(f"{row['mode']} {key} differs from OFF oracle for {row['workload']}")
             if row["mode"] == "pristine" and any(ref[k] != row[k] for k in (

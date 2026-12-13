@@ -17,6 +17,7 @@ def parse_log(log, results, expected, mode):
     signatures = {}
     buses = {}
     eligible = {}
+    jumps = {}
     for line in log.splitlines():
         if line.startswith("PERF "):
             _, name, *values = line.split()
@@ -37,6 +38,12 @@ def parse_log(log, results, expected, mode):
             if btfnt_errors:
                 errors, = btfnt_errors
                 eligible[name]["eligible_btfnt_errors"] = int(errors)
+        elif line.startswith("PERF_DIRECT "):
+            _, name, *values = line.split()
+            if name in jumps:
+                raise ValueError("Repeated direct jump snapshot")
+            fields = ("direct_eligible", "direct_predictions", "direct_errors", "direct_recoveries", "predicted_recovery_cycles")
+            jumps[name] = dict(zip(fields, map(int, values), strict=True))
         elif line.startswith("PERF_BUS "):
             _, name, *values = line.split()
             if name in buses:
@@ -44,8 +51,10 @@ def parse_log(log, results, expected, mode):
             buses[name] = dict(zip(BUS_FIELDS, map(int, values), strict=True))
     if sorted(stats) != sorted(expected) or not (stats.keys() == buses.keys() == eligible.keys()):
         raise ValueError("Missing ROI snapshot")
+    if (jumps or mode == "BTFNT_JAL") and jumps.keys() != stats.keys():
+        raise ValueError("Missing direct jump snapshot")
     for name, row in stats.items():
-        row.update(buses[name], **eligible[name])
+        row.update(buses[name], **eligible[name], **jumps.get(name, {}))
         if name.startswith(("arch_", "compliance_")):
             row.update(signatures[name])
         if any(v < 0 for v in row.values() if isinstance(v, int)):
@@ -58,15 +67,23 @@ def parse_log(log, results, expected, mode):
         expected_errors = 0
         if mode == "AT":
             expected_errors = row["eligible"] - row["eligible_taken"]
-        elif mode == "BTFNT":
+        elif mode in ("BTFNT", "BTFNT_JAL"):
             expected_errors = row["eligible_btfnt_errors"]
         if not (row["cycles"] > 0 and row["instret"] > 0 and 0 <= bt <= min(back, t)
                 and t - bt <= b - back and b + row["direct"] + row["indirect"] <= row["instret"]
                 and 0 <= mn <= md <= p <= row["eligible"] <= b
                 and row["eligible_taken"] <= min(row["eligible"], t)
-                and p == (row["eligible"] if mode in ("AT", "BTFNT") else 0)
+                and p == (row["eligible"] if mode in ("AT", "BTFNT", "BTFNT_JAL") else 0)
                 and md == expected_errors):
             raise ValueError(f"Inconsistent {mode} counters for {name}")
+        if jumps:
+            eligible_j = row["direct_eligible"]
+            predicted_j = row["direct_predictions"]
+            if (eligible_j > row["direct"] or predicted_j != (eligible_j if mode == "BTFNT_JAL" else 0)
+                    or row["direct_errors"] or row["direct_recoveries"]
+                    or row["ordinary_direct"] > row["direct"] - predicted_j
+                    or row["predicted_recovery_cycles"] > row["active_union_cycles"]):
+                raise ValueError(f"Inconsistent {mode} direct jump or recovery counters for {name}")
     return stats
 
 

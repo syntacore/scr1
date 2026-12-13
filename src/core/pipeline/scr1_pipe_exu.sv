@@ -253,7 +253,7 @@ logic                               system_redirect;
 logic                               arch_pc_req;
 logic [`SCR1_XLEN-1:0]              arch_new_pc;
 `ifdef SCR1_BPU_MODE
-logic                               predicted_branch, branch_recovery;
+logic                               predictable_op, prediction_valid, prediction_recovery;
 logic [`SCR1_XLEN-1:0]              actual_next_pc;
 `endif
 logic                               branch_taken;
@@ -746,13 +746,16 @@ assign system_redirect = init_pc    // reset
 
 assign arch_pc_req = system_redirect | (exu_queue_vd & jb_taken);
 `ifdef SCR1_BPU_MODE
-assign predicted_branch = exu_queue_vd && exu_queue.branch_req && exu_queue.pred.valid;
-assign actual_next_pc = branch_taken ? jb_new_pc : inc_pc;
-assign branch_recovery = predicted_branch && exu_rdy && !exu_exc_req &&
-                         exu_queue.pred.next_pc != actual_next_pc;
-assign exu2ifu_pc_new_req_o = system_redirect || branch_recovery ||
-                              (!predicted_branch && exu_queue_vd && jb_taken);
-assign exu2ifu_pc_new_o = branch_recovery && !system_redirect ? actual_next_pc : arch_new_pc;
+assign predictable_op = exu_queue.branch_req ||
+                        ((`SCR1_BPU_MODE == SCR1_BPU_BTFNT_JAL) && exu_queue.jump_req &&
+                         exu_queue.sum2_op == SCR1_SUM2_OP_PC_IMM);
+assign prediction_valid = exu_queue_vd && predictable_op && exu_queue.pred.valid;
+assign actual_next_pc = jb_taken ? jb_new_pc : inc_pc;
+assign prediction_recovery = prediction_valid && exu_rdy && !exu_exc_req &&
+                             exu_queue.pred.next_pc != actual_next_pc;
+assign exu2ifu_pc_new_req_o = system_redirect || prediction_recovery ||
+                              (!prediction_valid && exu_queue_vd && jb_taken);
+assign exu2ifu_pc_new_o = prediction_recovery && !system_redirect ? actual_next_pc : arch_new_pc;
 `else
 assign exu2ifu_pc_new_req_o = arch_pc_req;
 assign exu2ifu_pc_new_o = arch_new_pc;
@@ -1055,9 +1058,9 @@ assign update_pc    = arch_pc_req ? arch_new_pc : inc_pc;
 
 `ifdef SCR1_BPU_MODE
 SCR1_SVA_EXU_PRED_PC : assert property (@(posedge clk) disable iff (!rst_n)
-    exu_queue_vd && exu_queue.pred.valid |-> exu_queue.branch_req && exu_queue.pred.instr_pc == pc_curr_ff);
+    exu_queue_vd && exu_queue.pred.valid |-> predictable_op && exu_queue.pred.instr_pc == pc_curr_ff);
 SCR1_SVA_EXU_PRED_RESOLVE : assert property (@(posedge clk) disable iff (!rst_n)
-    predicted_branch && exu2csr_instret_no_exc_o && !system_redirect |->
+    prediction_valid && exu2csr_instret_no_exc_o && !system_redirect |->
     (exu2ifu_pc_new_req_o == (actual_next_pc != exu_queue.pred.next_pc)) &&
     (!exu2ifu_pc_new_req_o || exu2ifu_pc_new_o == actual_next_pc));
 `endif

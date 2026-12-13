@@ -136,6 +136,39 @@ site_backward_taken:
     j fail
 backward_stop:
     nop
+    // Keep both return addresses live across the nested direct calls.
+    la s3, jump_leaf
+    .global jumps_start, jumps_stop
+jumps_start:
+    nop
+    jal t1, jump_next
+jump_next:
+    la t0, jump_next
+    bne t1, t0, fail
+    jal t2, jump_outer
+jump_return:
+    la t0, jump_return
+    bne t2, t0, fail
+    .option rvc
+    c.jalr s3
+jump_indirect_return:
+    .option norvc
+    la t0, jump_indirect_return
+    bne ra, t0, fail
+    .option rvc
+    c.j jumps_stop
+    .2byte 0
+jump_leaf:
+    c.jr ra
+jump_outer:
+    c.jal jump_leaf
+jump_inner_return:
+    .option norvc
+    la t0, jump_inner_return
+    bne ra, t0, fail
+    jalr zero, 0(t2)
+jumps_stop:
+    nop
     li a0, 0
 fail:
     j SIM_EXIT

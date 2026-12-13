@@ -13,6 +13,15 @@ def write(out, rows, tests):
     for row in benchmarks:
         lines.append(f"| {row['workload']} | {row['mode']} | {row['cycles']} | {row['instret']} | "
                      f"{row['direction_errors']} | {row['next_pc_errors']} | {row['speedup']:.3f}× |")
+    jal = [r for r in benchmarks if r["mode"] == "BTFNT_JAL"]
+    if jal:
+        lines += ["", "## Incremental effect of predicting direct jumps", "",
+                  "| Workload | Speedup vs BTFNT | Direct predictions | Wrong direct targets | Direct coverage |",
+                  "|---|---:|---:|---:|---:|"]
+        for r in jal:
+            speedup = "N/A" if r["speedup_vs_btfnt"] is None else f"{r['speedup_vs_btfnt']:.3f}×"
+            coverage = "N/A" if r["direct_coverage"] is None else f"{r['direct_coverage']:.1f}%"
+            lines.append(f"| {r['workload']} | {speedup} | {r['direct_predictions']} | {r['direct_errors']} | {coverage} |")
     for row in benchmarks:
         if row["mode"] in ("AT", "BTFNT") and row["workload"] in ("coremark", "dhrystone21", "nested"):
             base = next(r for r in benchmarks if r["mode"] == "OFF" and r["workload"] == row["workload"])
@@ -21,7 +30,9 @@ def write(out, rows, tests):
                          f"{base['ordinary_branches']:,} ordinary taken redirects in OFF. "
                          f"Discarded IMEM responses changed from {base['discarded']:,} to {row['discarded']:,}.")
     lines += ["", "Speedup is OFF cycles divided by measured cycles. Recovery latency spans the late redirect "
-              "through the first accepted target instruction. Recovery occupancy includes memory stalls. "
+              "for a conditional branch or direct jump through the first accepted target instruction. "
+              "Recovery occupancy includes ordinary redirects and memory stalls. The predicted_recovery_cycles "
+              "column counts only cycles following corrections of valid predictions. "
               "OFF uses ordinary taken redirects. Virtual ANT is calculated from retired outcomes.",
               "", "CoreMark uses one iteration. Its CRCs qualify the workload for cycle comparisons. "
               "This run is shorter than the official ten-second CoreMark minimum. "
