@@ -165,6 +165,10 @@ Examples:
 
 Build and run parameters can be configured in the `./Makefile`.
 
+MAX also supports static Always Taken prediction with `BPU=AT` (default `OFF`).
+Run `make test_bpu` for predictor and pipeline unit tests. The directed program is
+available as `TARGETS=branch_prediction`. [Integration and performance tests](docs/always_taken.md).
+
 After all the tests have finished, the results can be found in `build/<SIM_CFG>/test_results.txt`.
 
 **IMPORTANT:** To ensure correct rebuild, please clean build directory between simulation runs:

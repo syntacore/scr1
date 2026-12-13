@@ -1,0 +1,7 @@
+pristine = "6a4ed70df7f45f639d9b066e44d13eff760357eb"
+targets = ["hello", "isr_sample", "riscv_isa", "riscv_arch", "riscv_compliance", "coremark", "dhrystone21", "branch_prediction"]
+micro_regions = ["straight", "alternating", "lfsr", "nested"]
+timeout = 300
+coremark_iterations = 1
+dhrystone_iterations = 500
+memory_timeout_cycles = 12000000

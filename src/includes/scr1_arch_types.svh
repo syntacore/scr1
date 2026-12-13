@@ -23,6 +23,20 @@
 typedef logic [`SCR1_XLEN-1:0]  type_scr1_mprf_v;
 typedef logic [`SCR1_XLEN-1:0]  type_scr1_pc_v;
 
+`ifdef SCR1_BPU_MODE
+`ifndef SCR1_CFG_RV32IMC_MAX
+    `error "Branch prediction requires the registered MAX pipeline"
+`endif
+typedef struct packed {
+    logic           valid;
+    logic           taken;
+    type_scr1_pc_v  next_pc;
+`ifdef SCR1_TRGT_SIMULATION
+    type_scr1_pc_v  instr_pc;
+`endif
+} type_scr1_prediction_s;
+`endif
+
 parameter int unsigned  SCR1_CSR_ADDR_WIDTH             = 12;
 parameter int unsigned  SCR1_CSR_MTVEC_BASE_ZERO_BITS   = 6;
 parameter int unsigned  SCR1_CSR_MTVEC_BASE_VAL_BITS    = `SCR1_XLEN-SCR1_CSR_MTVEC_BASE_ZERO_BITS;

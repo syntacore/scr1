@@ -45,7 +45,7 @@ build_modelsim: $(sv_list)
 	+define+SCR1_TRGT_SIMULATION \
 	+define+$(SIM_TRACE_DEF) \
 	+define+$(SIM_CFG_DEF) \
-	$(SIM_BUILD_OPTS) \
+	$(BPU_DEF) $(PERF_DEF) $(SIM_BUILD_OPTS) \
 	$(sv_list)
 
 build_vcs: $(sv_list)
@@ -64,7 +64,7 @@ build_vcs: $(sv_list)
 	+define+$(SIM_CFG_DEF) \
 	-nc \
 	-debug_all \
-	$(SIM_BUILD_OPTS) \
+	$(BPU_DEF) $(PERF_DEF) $(SIM_BUILD_OPTS) \
 	$(sv_list)
 
 build_ncsim: $(sv_list)
@@ -81,7 +81,7 @@ build_ncsim: $(sv_list)
 	+define+SCR1_TRGT_SIMULATION \
 	+define+$(SIM_TRACE_DEF) \
 	+define+$(SIM_CFG_DEF) \
-	$(SIM_BUILD_OPTS) \
+	$(BPU_DEF) $(PERF_DEF) $(SIM_BUILD_OPTS) \
 	$(sv_list) \
 	-top $(top_module)
 
@@ -102,9 +102,9 @@ build_verilator: $(sv_list)
 	--Mdir $(bld_dir)/verilator \
 	-I$(rtl_inc_dir) \
 	-I$(rtl_inc_tb_dir) \
-	$(SIM_BUILD_OPTS) \
-	$(sv_list); \
-	cd verilator; \
+	$(BPU_DEF) $(PERF_DEF) $(SIM_BUILD_OPTS) \
+	$(sv_list) && \
+	cd verilator && \
 	$(MAKE) -f V$(top_module).mk;
 
 build_verilator_wf: $(sv_list)
@@ -130,9 +130,9 @@ build_verilator_wf: $(sv_list)
 	--Mdir $(bld_dir)/verilator \
 	-I$(rtl_inc_dir) \
 	-I$(rtl_inc_tb_dir) \
-	$(SIM_BUILD_OPTS) \
-	$(sv_list); \
-	cd verilator; \
+	$(BPU_DEF) $(PERF_DEF) $(SIM_BUILD_OPTS) \
+	$(sv_list) && \
+	cd verilator && \
 	$(MAKE) -f V$(top_module).mk;
 
 

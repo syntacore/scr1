@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "coremark.h"
+#include "perf_roi.h"
 #include "core_portme.h"
 #include "riscv_csr_encoding.h"
 #include "sc_test.h"
@@ -71,8 +72,9 @@ static CORETIMETYPE start_time_val, stop_time_val;
 	Implementation may be capturing a system timer (as implemented in the example code)
 	or zeroing some system parameters - e.g. setting the cpu clocks cycles to 0.
 */
-void start_time(void) {
+SCR1_ROI_TIMER void start_time(void) {
 	GETMYTIME(&start_time_val );
+	SCR1_ROI_MARK(scr1_roi_start);
 }
 /* Function : stop_time
 	This function will be called right after ending the timed portion of the benchmark.
@@ -80,7 +82,8 @@ void start_time(void) {
 	Implementation may be capturing a system timer (as implemented in the example code)
 	or other system parameters - e.g. reading the current value of cpu cycles counter.
 */
-void stop_time(void) {
+SCR1_ROI_TIMER void stop_time(void) {
+	SCR1_ROI_MARK(scr1_roi_stop);
 	GETMYTIME(&stop_time_val );
 }
 /* Function : get_time

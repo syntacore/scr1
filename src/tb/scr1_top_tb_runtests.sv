@@ -7,7 +7,13 @@
 // Run tests
 //-------------------------------------------------------------------------------
 
+`ifdef SCR1_PERF_MONITOR
+`include "scr1_perf_monitor.sv"
+`endif
+
+int unsigned timeout_cycles;
 initial begin
+    if (!$value$plusargs("timeout_cycles=%d", timeout_cycles)) timeout_cycles = TIMEOUT;
     $value$plusargs("imem_pattern=%h", imem_req_ack_stall);
     $value$plusargs("dmem_pattern=%h", dmem_req_ack_stall);
 
@@ -59,7 +65,7 @@ always_ff @(posedge clk) begin
                 test_pass    = 1;
                 test_error   = 0;
 
-                $sformat(tmpstr, "riscv64-unknown-elf-readelf -s %s | grep 'begin_signature\\|end_signature\\| _start\\|trap_vector' | awk '{print $2}' > elfinfo", get_filename(test_file));
+                $sformat(tmpstr, "\"${CROSS_PREFIX:-riscv64-unknown-elf-}readelf\" -s %s | grep 'begin_signature\\|end_signature\\| _start\\|trap_vector' | awk '{print $2}' > elfinfo", get_filename(test_file));
                 fd = $fopen("script.sh", "w");
                 if (fd == 0) begin
                     $write("Can't open script.sh\n");
@@ -89,6 +95,19 @@ always_ff @(posedge clk) begin
                     stop = tmpv;
                 end
                 $fclose(fd);
+
+`ifdef SCR1_PERF_MONITOR
+                // Hash the full architectural signature, including any padding,
+                // independently of the stock reference-file comparison below.
+                begin
+                    longint unsigned signature_hash;
+                    signature_hash = 64'hcbf29ce484222325;
+                    for (int unsigned addr = start; addr < stop; addr++) begin
+                        signature_hash = (signature_hash ^ 64'(i_memory_tb.memory[addr])) * 64'h100000001b3;
+                    end
+                    $display("PERF_SIGNATURE %0s %0d %016h", test_file, stop - start, signature_hash);
+                end
+`endif
 
                 `ifdef SIGNATURE_OUT
 
@@ -205,7 +224,7 @@ always_ff @(posedge clk) begin
         end
 `endif // SIGNATURE_OUT
     end
-    if (watchdogs_cnt == TIMEOUT) begin
+    if (watchdogs_cnt == timeout_cycles) begin
         if (test_file == "watchdog.hex") begin
             tests_total  += 'b1;
             tests_passed += 'b1;

@@ -142,6 +142,9 @@ logic                                       idu2ifu_rdy;            // IDU ready
 
 // IDU <-> EXU
 logic                                       idu2exu_req;            // IDU request
+`ifdef SCR1_BPU_MODE
+type_scr1_prediction_s                      ifu2idu_pred;
+`endif
 type_scr1_exu_cmd_s                         idu2exu_cmd;            // IDU command (see scr1_riscv_isa_decoding.svh)
 logic                                       idu2exu_use_rs1;        // Instruction uses rs1
 logic                                       idu2exu_use_rs2;        // Instruction uses rs2
@@ -327,6 +330,9 @@ scr1_pipe_ifu i_pipe_ifu (
 `endif // SCR1_CLKCTRL_EN
 
     // IFU <-> IDU interface
+`ifdef SCR1_BPU_MODE
+    .ifu2idu_pred_o           (ifu2idu_pred       ),
+`endif
     .idu2ifu_rdy_i            (idu2ifu_rdy        ),
     .ifu2idu_instr_o          (ifu2idu_instr      ),
     .ifu2idu_imem_err_o       (ifu2idu_imem_err   ),
@@ -342,6 +348,9 @@ scr1_pipe_idu i_pipe_idu (
     .rst_n                  (pipe_rst_n        ),
     .clk                    (clk               ),
 `endif // SCR1_TRGT_SIMULATION
+`ifdef SCR1_BPU_MODE
+    .ifu2idu_pred_i         (ifu2idu_pred      ),
+`endif
     .idu2ifu_rdy_o          (idu2ifu_rdy       ),
     .ifu2idu_instr_i        (ifu2idu_instr     ),
     .ifu2idu_imem_err_i     (ifu2idu_imem_err  ),
