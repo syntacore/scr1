@@ -165,6 +165,12 @@ Examples:
 
 Build and run parameters can be configured in the `./Makefile`.
 
+MAX supports Always Taken (`BPU=AT`), Backward Taken, Forward Not Taken
+(`BPU=BTFNT`), and BTFNT with early JAL, C.J and C.JAL targets
+(`BPU=BTFNT_JAL`) on AHB and AXI. The default is `BPU=OFF`.
+Run `make test_bpu` for predictor and pipeline unit tests. The directed program is
+available as `TARGETS=branch_prediction`. [Integration](docs/always_taken.md) · [BTFNT](docs/btfnt.md) · [BTFNT_JAL](docs/btfnt_jal.md).
+
 After all the tests have finished, the results can be found in `build/<SIM_CFG>/test_results.txt`.
 
 **IMPORTANT:** To ensure correct rebuild, please clean build directory between simulation runs:

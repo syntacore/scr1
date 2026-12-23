@@ -38,6 +38,7 @@ char SCCSid[] = "@(#) @(#)dhry_1.c:3.4 -- 5/15/91 19:30:21";
 #include <stdlib.h>
 #include <string.h>
 #include "dhry.h"
+#include "perf_roi.h"
 //#include "timeit.c"
 
 unsigned long Run_Index;
@@ -212,6 +213,7 @@ char	*argv[];
 #endif /* SELF_TIMED */
 
 #ifdef SELF_TIMED
+  SCR1_ROI_MARK(scr1_roi_start);
   for (Run_Index = 1; Run_Index <= Number_Of_Runs ; ++Run_Index)
 #else /* SELF_TIMED */
   for (Run_Index = 1; ; ++Run_Index)
@@ -260,6 +262,7 @@ char	*argv[];
       /* Int_1_Loc == 5 */
 
   } /* loop "for Run_Index" */
+  SCR1_ROI_MARK(scr1_roi_stop);
 
   /**************/
   /* Stop timer */

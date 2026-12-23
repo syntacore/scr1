@@ -9,6 +9,30 @@
 
 export CFG      ?= MAX
 export BUS      ?= AHB
+BPU             ?= OFF
+PERF_MONITOR    ?= 0
+PERF_SEED       ?=
+
+BPU_MODE_AT     := 1
+BPU_MODE_BTFNT  := 2
+BPU_MODE_BTFNT_JAL := 3
+ifneq ($(BPU),OFF)
+    ifeq ($(BPU_MODE_$(BPU)),)
+        $(error Unsupported BPU=$(BPU). Implemented modes are OFF, AT, BTFNT and BTFNT_JAL)
+    endif
+    ifneq ($(CFG),MAX)
+        $(error BPU=$(BPU) requires CFG=MAX)
+    endif
+    export BPU_DEF := +define+SCR1_BPU_MODE=$(BPU_MODE_$(BPU))
+endif
+
+ifeq ($(PERF_MONITOR),1)
+    ifneq ($(CFG),MAX)
+        $(error PERF_MONITOR=1 requires CFG=MAX)
+    endif
+    export PERF_DEF := +define+SCR1_PERF_MONITOR
+    EXT_CFLAGS += -DSCR1_PERF_MONITOR
+endif
 
 ifeq ($(CFG), MAX)
 # Predefined configuration SCR1_CFG_RV32IMC_MAX
@@ -121,7 +145,8 @@ endif
 export root_dir := $(shell pwd)
 export tst_dir  := $(root_dir)/sim/tests
 export inc_dir  := $(tst_dir)/common
-export bld_dir  := $(root_dir)/build/$(current_goal)_$(BUS)_$(CFG)_$(ARCH)_IPIC_$(IPIC)_TCM_$(TCM)_VIRQ_$(VECT_IRQ)_TRACE_$(TRACE)
+BUILD_ROOT ?= $(root_dir)/build
+export bld_dir  := $(BUILD_ROOT)/$(current_goal)_$(BUS)_$(CFG)_$(ARCH)_IPIC_$(IPIC)_TCM_$(TCM)_VIRQ_$(VECT_IRQ)_TRACE_$(TRACE)_BPU_$(BPU)_PERF_$(PERF_MONITOR)
 
 test_results := $(bld_dir)/test_results.txt
 test_info    := $(bld_dir)/test_info
@@ -224,6 +249,9 @@ riscv_compliance: | $(bld_dir)
 riscv_arch: | $(bld_dir)
 	$(MAKE) -C $(tst_dir)/riscv_arch ARCH=$(ARCH)
 
+branch_prediction: | $(bld_dir)
+	$(MAKE) -C $(tst_dir)/benchmarks/branch_prediction ARCH=$(ARCH)
+
 hello: | $(bld_dir)
 	-$(MAKE) -C $(tst_dir)/hello EXT_CFLAGS="$(EXT_CFLAGS)" ARCH=$(ARCH)
 
@@ -286,7 +314,7 @@ run_verilator: $(test_info)
 	+test_results=$(test_results) \
 	+imem_pattern=$(imem_pattern) \
 	+dmem_pattern=$(dmem_pattern) \
-	$(VERILATOR_OPTS) | tee -a $(sim_results) ;\
+	$(if $(PERF_SEED),+verilator+seed+$(PERF_SEED)) $(VERILATOR_OPTS) | tee -a $(sim_results) ;\
 	printf "Simulation performed on $$(verilator -version) \n" ;\
 	printf "                          Test               | build | simulation \n" ; \
 	printf "$$(cat $(test_results)) \n"
@@ -301,7 +329,7 @@ run_verilator_wf: $(test_info)
 	+test_results=$(test_results) \
 	+imem_pattern=$(imem_pattern) \
 	+dmem_pattern=$(dmem_pattern) \
-	$(VERILATOR_OPTS) | tee -a $(sim_results)  ;\
+	$(if $(PERF_SEED),+verilator+seed+$(PERF_SEED)) $(VERILATOR_OPTS) | tee -a $(sim_results)  ;\
 	printf "Simulation performed on $$(verilator -version) \n" ;\
 	printf "                          Test               | build | simulation \n" ; \
 	printf "$$(cat $(test_results)) \n"
@@ -312,3 +340,18 @@ clean:
 #	$(MAKE) -C $(tst_dir)/riscv_compliance clean
 #	$(MAKE) -C $(tst_dir)/riscv_arch clean
 #	$(RM) $(test_info)
+# Build the simulator without rebuilding or removing frozen software images.
+.PHONY: build_verilator test_bpu
+build_verilator: | $(bld_dir)
+	$(MAKE) -C $(root_dir)/sim build_verilator
+
+test_bpu: | $(bld_dir)
+	set -e; for fixture in scr1_bpu_tb:3 scr1_bpu_ifu_tb:1 scr1_bpu_ifu_tb:3 scr1_bpu_exu_tb:3; do \
+	    top=$${fixture%:*}; mode=$${fixture#*:}; dir=$(bld_dir)/$$top-$$mode; \
+	    verilator --binary --timing --assert -Wno-fatal --top-module $$top \
+	        -DSCR1_CFG_RV32IMC_MAX -DSCR1_BPU_MODE=$$mode -Isrc/includes \
+	        --Mdir $$dir src/core/pipeline/scr1_pipe_bpu.sv \
+	        src/core/pipeline/scr1_pipe_ifu.sv src/core/pipeline/scr1_pipe_exu.sv \
+	        src/core/pipeline/scr1_pipe_ialu.sv src/core/pipeline/scr1_pipe_lsu.sv sim/tests/bpu/$$top.sv; \
+	    $$dir/V$$top; \
+	done

@@ -249,6 +249,13 @@ logic [3:0]                         init_pc_v;
 logic                               init_pc;
 logic [`SCR1_XLEN-1:0]              inc_pc;
 
+logic                               system_redirect;
+logic                               arch_pc_req;
+logic [`SCR1_XLEN-1:0]              arch_new_pc;
+`ifdef SCR1_BPU_MODE
+logic                               predictable_op, prediction_valid, prediction_recovery;
+logic [`SCR1_XLEN-1:0]              actual_next_pc;
+`endif
 logic                               branch_taken;
 logic                               jb_taken;
 logic [`SCR1_XLEN-1:0]              jb_new_pc;
@@ -338,6 +345,9 @@ assign exu_queue_vd      = exu_queue_vd_ff;
 
 always_ff @(posedge clk) begin
     if (exu_queue_en) begin
+`ifdef SCR1_BPU_MODE
+        exu_queue.pred           <= idu2exu_cmd_i.pred;
+`endif
         exu_queue.instr_rvc      <= idu2exu_cmd_i.instr_rvc;
         exu_queue.ialu_op        <= idu2exu_cmd_i.ialu_op;
         exu_queue.ialu_cmd       <= idu2exu_cmd_i.ialu_cmd;
@@ -697,7 +707,7 @@ assign inc_pc = pc_curr_ff + (exu_queue.instr_rvc ? `SCR1_XLEN'd2 : `SCR1_XLEN'd
 assign inc_pc = pc_curr_ff + `SCR1_XLEN'd4;
 `endif // ~SCR1_RVC_EXT
 
-assign pc_curr_next = exu2ifu_pc_new_req_o        ? exu2ifu_pc_new_o
+assign pc_curr_next = arch_pc_req                 ? arch_new_pc
                     : (inc_pc[6] ^ pc_curr_ff[6]) ? inc_pc
                                                   : {pc_curr_ff[`SCR1_XLEN-1:6], inc_pc[5:0]};
 
@@ -706,33 +716,50 @@ assign pc_curr_next = exu2ifu_pc_new_req_o        ? exu2ifu_pc_new_o
 
 always_comb begin
     case (1'b1)
-        init_pc             : exu2ifu_pc_new_o = SCR1_RST_VECTOR;
+        init_pc             : arch_new_pc = SCR1_RST_VECTOR;
         exu2csr_take_exc_o,
         exu2csr_take_irq_o,
-        exu2csr_mret_instr_o: exu2ifu_pc_new_o = csr2exu_new_pc_i;
+        exu2csr_mret_instr_o: arch_new_pc = csr2exu_new_pc_i;
 `ifdef SCR1_DBG_EN
-        dbg_run_start_npbuf : exu2ifu_pc_new_o = hdu2exu_dbg_new_pc_i;
+        dbg_run_start_npbuf : arch_new_pc = hdu2exu_dbg_new_pc_i;
 `endif // SCR1_DBG_EN
-        wfi_run_start_ff    : exu2ifu_pc_new_o = pc_curr_ff;
-        exu_queue.fencei_req: exu2ifu_pc_new_o = inc_pc;
-        default             : exu2ifu_pc_new_o = ialu_addr_res & SCR1_JUMP_MASK;
+        wfi_run_start_ff    : arch_new_pc = pc_curr_ff;
+        exu_queue.fencei_req: arch_new_pc = inc_pc;
+        default             : arch_new_pc = jb_new_pc;
     endcase
 end
 
-assign exu2ifu_pc_new_req_o = init_pc                                        // reset
-                            | exu2csr_take_irq_o
-                            | exu2csr_take_exc_o
-                            | (exu2csr_mret_instr_o & ~csr2exu_mstatus_mie_up_i)
-                            | (exu_queue_vd & exu_queue.fencei_req)
-                            | (wfi_run_start_ff
+assign system_redirect = init_pc    // reset
+                       | exu2csr_take_irq_o
+                       | exu2csr_take_exc_o
+                       | (exu2csr_mret_instr_o & ~csr2exu_mstatus_mie_up_i)
+                       | (exu_queue_vd & exu_queue.fencei_req)
+                       | (wfi_run_start_ff
 `ifdef SCR1_CLKCTRL_EN
-                            & clk_pipe_en
+                       & clk_pipe_en
 `endif // SCR1_CLKCTRL_EN
-                            )
+                       )
 `ifdef SCR1_DBG_EN
-                            | dbg_run_start_npbuf
+                       | dbg_run_start_npbuf
 `endif // SCR1_DBG_EN
-                            | (exu_queue_vd & jb_taken);
+                       ;
+
+assign arch_pc_req = system_redirect | (exu_queue_vd & jb_taken);
+`ifdef SCR1_BPU_MODE
+assign predictable_op = exu_queue.branch_req ||
+                        ((`SCR1_BPU_MODE == SCR1_BPU_BTFNT_JAL) && exu_queue.jump_req &&
+                         exu_queue.sum2_op == SCR1_SUM2_OP_PC_IMM);
+assign prediction_valid = exu_queue_vd && predictable_op && exu_queue.pred.valid;
+assign actual_next_pc = jb_taken ? jb_new_pc : inc_pc;
+assign prediction_recovery = prediction_valid && exu_rdy && !exu_exc_req &&
+                             exu_queue.pred.next_pc != actual_next_pc;
+assign exu2ifu_pc_new_req_o = system_redirect || prediction_recovery ||
+                              (!prediction_valid && exu_queue_vd && jb_taken);
+assign exu2ifu_pc_new_o = prediction_recovery && !system_redirect ? actual_next_pc : arch_new_pc;
+`else
+assign exu2ifu_pc_new_req_o = arch_pc_req;
+assign exu2ifu_pc_new_o = arch_new_pc;
+`endif
 
 // Jump/branch signals
 assign branch_taken = exu_queue.branch_req & ialu_cmp;
@@ -1027,7 +1054,16 @@ assign update_pc_en = (init_pc | exu2pipe_instret_o | exu2csr_take_irq_o)
                     & ~hdu2exu_pc_advmt_dsbl_i & ~hdu2exu_no_commit_i
 `endif // SCR1_DBG_EN
                     ;
-assign update_pc    = exu2ifu_pc_new_req_o ? exu2ifu_pc_new_o : inc_pc;
+assign update_pc    = arch_pc_req ? arch_new_pc : inc_pc;
+
+`ifdef SCR1_BPU_MODE
+SCR1_SVA_EXU_PRED_PC : assert property (@(posedge clk) disable iff (!rst_n)
+    exu_queue_vd && exu_queue.pred.valid |-> predictable_op && exu_queue.pred.instr_pc == pc_curr_ff);
+SCR1_SVA_EXU_PRED_RESOLVE : assert property (@(posedge clk) disable iff (!rst_n)
+    prediction_valid && exu2csr_instret_no_exc_o && !system_redirect |->
+    (exu2ifu_pc_new_req_o == (actual_next_pc != exu_queue.pred.next_pc)) &&
+    (!exu2ifu_pc_new_req_o || exu2ifu_pc_new_o == actual_next_pc));
+`endif
 
 
 //------------------------------------------------------------------------------

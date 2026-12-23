@@ -5,6 +5,7 @@ core/pipeline/scr1_pipe_csr.sv
 core/pipeline/scr1_pipe_exu.sv
 core/pipeline/scr1_pipe_ialu.sv
 core/pipeline/scr1_pipe_idu.sv
+core/pipeline/scr1_pipe_bpu.sv
 core/pipeline/scr1_pipe_ifu.sv
 core/pipeline/scr1_pipe_lsu.sv
 core/pipeline/scr1_pipe_mprf.sv

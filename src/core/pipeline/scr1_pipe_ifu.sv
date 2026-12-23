@@ -25,7 +25,7 @@
 //------------------------------------------------------------------------------
 
 `include "scr1_memif.svh"
-`include "scr1_arch_description.svh"
+`include "scr1_arch_types.svh"
 `ifdef SCR1_DBG_EN
 `include "scr1_hdu.svh"
 `endif // SCR1_DBG_EN
@@ -63,6 +63,9 @@ module scr1_pipe_ifu
 `endif // SCR1_CLKCTRL_EN
 
     // IFU <-> IDU interface
+`ifdef SCR1_BPU_MODE
+    output  type_scr1_prediction_s                  ifu2idu_pred_o,
+`endif
     input   logic                                   idu2ifu_rdy_i,              // IDU ready for new data
     output  logic [`SCR1_IMEM_DWIDTH-1:0]           ifu2idu_instr_o,            // IFU instruction
     output  logic                                   ifu2idu_imem_err_o,         // Instruction access fault exception
@@ -256,10 +259,56 @@ logic                               instr_bypass_vd;
  // - Status logic
 //
 
+// A fetch redirect resets the younger queue and reuses its in-order discard
+// counter. Only an EXU redirect kills the instruction currently offered to IDU.
+logic                   fetch_redirect;
+logic [`SCR1_XLEN-1:0]  fetch_redirect_pc;
+`ifdef SCR1_BPU_MODE
+logic                   fetch_stream_valid, instr_accept, pred_redirect;
+logic [`SCR1_XLEN-1:0]  fetch_instr_pc, fallthrough;
+
+assign fetch_stream_valid = ifu2idu_vd_o && !pipe2ifu_stop_fetch_i
+`ifdef SCR1_DBG_EN
+                          && !hdu2ifu_pbuf_fetch_i
+`endif
+                          ;
+
+scr1_pipe_bpu #(.MODE(`SCR1_BPU_MODE)) i_bpu (
+    .instr_valid_i   (fetch_stream_valid),
+    .instr_error_i   (ifu2idu_imem_err_o),
+    .instr_i         (ifu2idu_instr_o),
+    .pc_i            (fetch_instr_pc),
+    .pred_valid_o    (ifu2idu_pred_o.valid),
+    .pred_taken_o    (ifu2idu_pred_o.taken),
+    .pred_next_pc_o  (ifu2idu_pred_o.next_pc),
+    .fallthrough_o   (fallthrough)
+);
+assign instr_accept = fetch_stream_valid && idu2ifu_rdy_i && !exu2ifu_pc_new_req_i;
+assign pred_redirect = instr_accept && ifu2idu_pred_o.taken &&
+                       ifu2idu_pred_o.next_pc != fallthrough;
+assign fetch_redirect = exu2ifu_pc_new_req_i || pred_redirect;
+assign fetch_redirect_pc = exu2ifu_pc_new_req_i ? exu2ifu_pc_new_i : ifu2idu_pred_o.next_pc;
+`ifdef SCR1_TRGT_SIMULATION
+assign ifu2idu_pred_o.instr_pc = fetch_instr_pc;
+`endif
+
+// EXU supplies the reset vector before IFU can deliver its first instruction.
+always_ff @(posedge clk) begin
+    if (exu2ifu_pc_new_req_i) begin
+        fetch_instr_pc <= exu2ifu_pc_new_i;
+    end else if (instr_accept) begin
+        fetch_instr_pc <= ifu2idu_pred_o.next_pc;
+    end
+end
+`else
+assign fetch_redirect = exu2ifu_pc_new_req_i;
+assign fetch_redirect_pc = exu2ifu_pc_new_i;
+`endif
+
 // New PC unaligned flag register
 //------------------------------------------------------------------------------
 
-assign new_pc_unaligned_upd = exu2ifu_pc_new_req_i | imem_resp_vd;
+assign new_pc_unaligned_upd = fetch_redirect | imem_resp_vd;
 
 always_ff @(posedge clk, negedge rst_n) begin
     if (~rst_n) begin
@@ -269,7 +318,7 @@ always_ff @(posedge clk, negedge rst_n) begin
     end
 end
 
-assign new_pc_unaligned_next = exu2ifu_pc_new_req_i ? exu2ifu_pc_new_i[1]
+assign new_pc_unaligned_next = fetch_redirect ? fetch_redirect_pc[1]
                              : ~imem_resp_vd        ? new_pc_unaligned_ff
                                                     : 1'b0;
 
@@ -309,7 +358,7 @@ always_ff @(posedge clk, negedge rst_n) begin
     if (~rst_n) begin
         instr_hi_rvi_lo_ff <= 1'b0;
     end else begin
-        if (exu2ifu_pc_new_req_i) begin
+        if (fetch_redirect) begin
             instr_hi_rvi_lo_ff <= 1'b0;
         end else if (imem_resp_vd) begin
             instr_hi_rvi_lo_ff <= instr_hi_rvi_lo_next;
@@ -378,7 +427,7 @@ assign q_wr_full   = (q_wr_size == SCR1_IFU_QUEUE_WR_FULL);
 // Write/read pointer registers
 //------------------------------------------------------------------------------
 
-assign q_flush_req = exu2ifu_pc_new_req_i | pipe2ifu_stop_fetch_i;
+assign q_flush_req = fetch_redirect | pipe2ifu_stop_fetch_i;
 
 // Queue write pointer register
 assign q_wptr_upd  = q_flush_req | ~q_wr_none;
@@ -462,9 +511,9 @@ assign q_head_is_rvc    = ~q_head_is_rvi;
 //------------------------------------------------------------------------------
 
 // IFU FSM control signals
-assign ifu_fetch_req = exu2ifu_pc_new_req_i & ~pipe2ifu_stop_fetch_i;
+assign ifu_fetch_req = fetch_redirect & ~pipe2ifu_stop_fetch_i;
 assign ifu_stop_req  = pipe2ifu_stop_fetch_i
-                     | (imem_resp_er_discard_pnd & ~exu2ifu_pc_new_req_i);
+                     | (imem_resp_er_discard_pnd & ~fetch_redirect);
 
 always_ff @(posedge clk, negedge rst_n) begin
     if (~rst_n) begin
@@ -515,7 +564,7 @@ assign imem_handshake_done = ifu2imem_req_o & imem2ifu_req_ack_i;
 // IMEM address register
 //------------------------------------------------------------------------------
 
-assign imem_addr_upd = imem_handshake_done | exu2ifu_pc_new_req_i;
+assign imem_addr_upd = imem_handshake_done | fetch_redirect;
 
 always_ff @(posedge clk, negedge rst_n) begin
     if (~rst_n) begin
@@ -526,11 +575,11 @@ always_ff @(posedge clk, negedge rst_n) begin
 end
 
 `ifndef SCR1_NEW_PC_REG
-assign imem_addr_next = exu2ifu_pc_new_req_i ? exu2ifu_pc_new_i[`SCR1_XLEN-1:2]                 + imem_handshake_done
+assign imem_addr_next = fetch_redirect ? fetch_redirect_pc[`SCR1_XLEN-1:2]                 + imem_handshake_done
                       : &imem_addr_ff[5:2]   ? imem_addr_ff                                     + imem_handshake_done
                                              : {imem_addr_ff[`SCR1_XLEN-1:6], imem_addr_ff[5:2] + imem_handshake_done};
 `else // SCR1_NEW_PC_REG
-assign imem_addr_next = exu2ifu_pc_new_req_i ? exu2ifu_pc_new_i[`SCR1_XLEN-1:2]
+assign imem_addr_next = fetch_redirect ? fetch_redirect_pc[`SCR1_XLEN-1:2]
                       : &imem_addr_ff[5:2]   ? imem_addr_ff                                     + imem_handshake_done
                                              : {imem_addr_ff[`SCR1_XLEN-1:6], imem_addr_ff[5:2] + imem_handshake_done};
 `endif // SCR1_NEW_PC_REG
@@ -566,7 +615,7 @@ assign imem_pnd_txns_q_full   = &imem_pnd_txns_cnt;
 // In the 2nd case, since the IMEM responce was erroneous there is no guarantee
 // that subsequent IMEM instructions would be valid.
 
-assign imem_resp_discard_cnt_upd = exu2ifu_pc_new_req_i | imem_resp_er
+assign imem_resp_discard_cnt_upd = fetch_redirect | imem_resp_er
                                  | (imem_resp_ok & imem_resp_discard_req);
 
 always_ff @(posedge clk, negedge rst_n) begin
@@ -578,11 +627,11 @@ always_ff @(posedge clk, negedge rst_n) begin
 end
 
 `ifndef SCR1_NEW_PC_REG
-assign imem_resp_discard_cnt_next = exu2ifu_pc_new_req_i     ? imem_pnd_txns_cnt_next - imem_handshake_done
+assign imem_resp_discard_cnt_next = fetch_redirect     ? imem_pnd_txns_cnt_next - imem_handshake_done
                                   : imem_resp_er_discard_pnd ? imem_pnd_txns_cnt_next
                                                              : imem_resp_discard_cnt - 1'b1;
 `else // SCR1_NEW_PC_REG
-assign imem_resp_discard_cnt_next = exu2ifu_pc_new_req_i | imem_resp_er_discard_pnd
+assign imem_resp_discard_cnt_next = fetch_redirect | imem_resp_er_discard_pnd
                                   ? imem_pnd_txns_cnt_next
                                   : imem_resp_discard_cnt - 1'b1;
 `endif // SCR1_NEW_PC_REG
@@ -594,10 +643,10 @@ assign imem_resp_discard_req = |imem_resp_discard_cnt;
 //------------------------------------------------------------------------------
 
 `ifndef SCR1_NEW_PC_REG
-assign ifu2imem_req_o  = (exu2ifu_pc_new_req_i & ~imem_pnd_txns_q_full & ~pipe2ifu_stop_fetch_i)
+assign ifu2imem_req_o  = (fetch_redirect & ~imem_pnd_txns_q_full & ~pipe2ifu_stop_fetch_i)
                        | (ifu_fsm_fetch        & ~imem_pnd_txns_q_full & q_has_free_slots);
-assign ifu2imem_addr_o = exu2ifu_pc_new_req_i
-                       ? {exu2ifu_pc_new_i[`SCR1_XLEN-1:2], 2'b00}
+assign ifu2imem_addr_o = fetch_redirect
+                       ? {fetch_redirect_pc[`SCR1_XLEN-1:2], 2'b00}
                        : {imem_addr_ff, 2'b00};
 `else // SCR1_NEW_PC_REG
 assign ifu2imem_req_o  = ifu_fsm_fetch & ~imem_pnd_txns_q_full & q_has_free_slots;
@@ -764,6 +813,18 @@ assign ifu2hdu_pbuf_rdy_o = idu2ifu_rdy_i;
 // Assertions
 //------------------------------------------------------------------------------
 
+`ifdef SCR1_BPU_MODE
+SCR1_SVA_IFU_PRED_ACCEPT : assert property (@(posedge clk) disable iff (!rst_n)
+    pred_redirect |-> instr_accept && ifu2idu_pred_o.valid && !ifu2idu_imem_err_o);
+SCR1_SVA_IFU_ARCH_PRIORITY : assert property (@(posedge clk) disable iff (!rst_n)
+    exu2ifu_pc_new_req_i |-> !pred_redirect && fetch_redirect_pc == exu2ifu_pc_new_i);
+SCR1_SVA_IFU_PRED_STALL : assert property (@(posedge clk) disable iff (!rst_n)
+    ifu2idu_vd_o && !idu2ifu_rdy_i && !fetch_redirect && !pipe2ifu_stop_fetch_i
+    |=> pipe2ifu_stop_fetch_i || exu2ifu_pc_new_req_i || $stable(ifu2idu_pred_o));
+SCR1_SVA_IFU_DISCARD : assert property (@(posedge clk) disable iff (!rst_n)
+    imem_resp_discard_req || fetch_redirect |-> !q_wr_en);
+`endif
+
 // X checks
 
 SCR1_SVA_IFU_XCHECK : assert property (
@@ -797,14 +858,14 @@ SCR1_SVA_IFU_QUEUE_OVF : assert property (
 
 SCR1_SVA_IFU_IMEM_ERR_BEH : assert property (
     @(negedge clk) disable iff (~rst_n)
-    (imem_resp_er & ~imem_resp_discard_req & ~exu2ifu_pc_new_req_i) |=>
+    (imem_resp_er & ~imem_resp_discard_req & ~fetch_redirect) |=>
     (ifu_fsm_curr == SCR1_IFU_FSM_IDLE) & (imem_resp_discard_cnt == imem_pnd_txns_cnt)
     ) else $error("IFU Error: incorrect behavior after memory error");
 
 SCR1_SVA_IFU_NEW_PC_REQ_BEH : assert property (
     @(negedge clk) disable iff (~rst_n)
-    exu2ifu_pc_new_req_i |=> q_is_empty
-    ) else $error("IFU Error: incorrect behavior after exu2ifu_pc_new_req_i");
+    fetch_redirect |=> q_is_empty
+    ) else $error("IFU Error: incorrect behavior after fetch_redirect");
 
 SCR1_SVA_IFU_IMEM_ADDR_ALIGNED : assert property (
     @(negedge clk) disable iff (~rst_n)

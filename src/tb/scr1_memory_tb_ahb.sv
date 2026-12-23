@@ -320,12 +320,10 @@ always_comb begin
         SCR1_AHB_STATE_IDLE : begin
         end
         SCR1_AHB_STATE_DATA : begin
-            if (imem_req_ack) begin
-                imem_hready = 1'b1;
-
-                imem_hresp  = SCR1_HRESP_OKAY;
-                imem_hrdata = imem_hrdata_l;
-            end
+            // The address and read-data registers advance on imem_req_ack.
+            // Complete the same data phase at the master on that edge.
+            imem_hready = imem_req_ack;
+            imem_hrdata = imem_hrdata_l;
         end
         default : begin
         end
@@ -527,9 +525,8 @@ always_comb begin
     dmem_hrdata = 'x;
     case (dmem_ahb_state)
         SCR1_AHB_STATE_IDLE : begin
-            if (dmem_req_ack) begin
-                dmem_hready = 1'b1;
-            end
+            // The idle FSM accepts NONSEQ immediately. Stall its data phase.
+            dmem_hready = 1'b1;
         end
         SCR1_AHB_STATE_DATA : begin
             if (dmem_req_ack) begin

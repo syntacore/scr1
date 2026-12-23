@@ -159,6 +159,9 @@ typedef enum logic [SCR1_RD_WB_WIDTH_E-1:0] {
 localparam SCR1_GPR_FIELD_WIDTH = 5;
 
 typedef struct packed {
+`ifdef SCR1_BPU_MODE
+    type_scr1_prediction_s              pred;
+`endif
     logic                               instr_rvc;      // used with a different meaning for IFU access fault exception
     type_scr1_ialu_op_sel_e             ialu_op;
     type_scr1_ialu_cmd_sel_e            ialu_cmd;

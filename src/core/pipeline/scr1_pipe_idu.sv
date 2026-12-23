@@ -28,6 +28,9 @@ module scr1_pipe_idu
 `endif // SCR1_TRGT_SIMULATION
 
     // IFU <-> IDU interface
+`ifdef SCR1_BPU_MODE
+    input   type_scr1_prediction_s          ifu2idu_pred_i,
+`endif
     output  logic                           idu2ifu_rdy_o,          // IDU ready for new data
     input   logic [`SCR1_IMEM_DWIDTH-1:0]   ifu2idu_instr_i,        // IFU instruction
     input   logic                           ifu2idu_imem_err_i,     // Instruction access fault exception
@@ -94,6 +97,9 @@ assign shamt        = instr[24:20];                                             
 // RV32I(MC) decode
 always_comb begin
     // Defaults
+`ifdef SCR1_BPU_MODE
+    idu2exu_cmd_o.pred        = ifu2idu_pred_i;
+`endif
     idu2exu_cmd_o.instr_rvc   = 1'b0;
     idu2exu_cmd_o.ialu_op     = SCR1_IALU_OP_REG_REG;
     idu2exu_cmd_o.ialu_cmd    = SCR1_IALU_CMD_NONE;
